@@ -34,7 +34,7 @@ jobs:
         run: |
           m=desktop/build/media-samples
           desktop/build/compose/binaries/main/app/TelegramDrive/bin/TelegramDrive --selftest-media \
-            $m/tone.mp3 $m/tone.flac $m/tone.opus $m/tone.ogg $m/tone.m4a $m/video.mp4 $m/video.webm $m/video.mkv
+            $m/tone.mp3 $m/tone.flac $m/tone.opus $m/tone.ogg $m/tone.m4a $m/video.mp4 $m/video.webm $m/video.mkv $m/tracks.mkv
       - name: Build .deb and .rpm
         run: |
           version=$(grep '^app.versionName=' gradle.properties | cut -d= -f2)
@@ -65,6 +65,29 @@ jobs:
           mkdir out && cp /build/*.pkg.tar.zst out/ && ls -la out
       - uses: actions/upload-artifact@v5
         with: { name: arch, path: out/*, if-no-files-found: error }
+
+  flatpak:
+    name: Flatpak
+    needs: linux
+    runs-on: ubuntu-24.04
+    container:
+      image: ghcr.io/flathub-infra/flatpak-github-actions:freedesktop-25.08
+      options: --privileged
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v6
+        with: { name: linux, path: linux }
+      - name: flatpak-builder
+        run: |
+          cp linux/TelegramDrive-linux-x64.tar.gz packaging/flatpak/
+          flatpak-builder --disable-rofiles-fuse --repo=repo --force-clean build packaging/flatpak/io.github.chibisueru.TelegramDrive.yml
+          mkdir out
+          # --runtime-repo lets `flatpak install` fetch the freedesktop runtime from Flathub by itself.
+          flatpak build-bundle repo out/telegram-drive.flatpak io.github.chibisueru.TelegramDrive \
+            --runtime-repo=https://dl.flathub.org/repo/flathub.flatpakrepo
+          ls -la out
+      - uses: actions/upload-artifact@v5
+        with: { name: flatpak, path: out/*, if-no-files-found: error }
 
   windows:
     name: Windows (.msi, .exe)

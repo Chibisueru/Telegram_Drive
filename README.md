@@ -9,6 +9,9 @@ storage costs nothing. Phones and computers signed in to the same account share 
 - **View in the app, no download needed**: video and audio stream straight from Telegram and
   you can seek anywhere. Images open with pinch-zoom, PDFs and text files render in the app.
   Anything else can be opened in another app or shared.
+- **Audio tracks and subtitles**: pick the audio track or subtitles of videos that have several,
+  or a subtitle file (.srt, .vtt, .ass) from the same folder; one named like the video turns on
+  by itself. During playback a tap hides the title bar, controls and system bars.
 - **Up to 2 GB per file** (4 GB with Telegram Premium). Each file is one Telegram message.
 - **Works on all your phones**: sign in on another phone and your drive and folders come back.
 - **Background transfers**: uploads and downloads run one after another in a queue that keeps
@@ -35,7 +38,7 @@ storage costs nothing. Phones and computers signed in to the same account share 
 The same drive on your computer, with the same folders, favorites and trash:
 
 - **Downloads**: `.deb` (Debian, Ubuntu, Mint…), `.rpm` (Fedora, openSUSE…),
-  `.pkg.tar.zst` (Arch, Manjaro…) and for Windows an `.msi` or `.exe` installer, on the
+  `.pkg.tar.zst` (Arch, Manjaro…), a `.flatpak` (any distribution) and for Windows an `.msi` or `.exe` installer, on the
   [releases page](https://github.com/Chibisueru/Telegram_Drive/releases). Java is bundled;
   nothing else to install. 64-bit only. On Linux it needs glibc 2.34+ and OpenSSL 3
   (Ubuntu 22.04+, Debian 12+, Fedora 35+, current Arch).
@@ -47,14 +50,21 @@ The same drive on your computer, with the same folders, favorites and trash:
 - **Built-in players, no other apps needed**: videos and music play in the app (FFmpeg is
   bundled, so practically every format works: MP4, MKV, WebM, MOV, AVI, MP3, FLAC, Opus, Ogg,
   AAC/M4A, WAV, ALAC…). They stream straight from Telegram, so they start at once and you can
-  seek anywhere. Images (mouse-wheel zoom), PDFs and text files open in the app too; **←/→**
+  seek anywhere; when the download can't keep up, playback pauses to buffer instead of
+  dropping the picture. **Audio tracks and subtitles** (the video's own, a subtitle file from the
+  same folder or from your computer) are in the player's menu; portrait phone videos show
+  upright. Images (mouse-wheel zoom), PDFs and text files open in the app too; **←/→**
   steps through the folder, **Space** plays/pauses, double-click a video for fullscreen.
 - **Music player**: cover art and tags, queue of the folder's music, shuffle, repeat, volume,
   and a mini player at the bottom of the window that keeps playing while you browse.
 - Downloads go to your Downloads folder (changeable in Settings).
+- **Colors follow your desktop**: light/dark mode and the accent color (GNOME, KDE, Windows,
+  or an accent set in GTK 4's gtk.css by matugen/pywal), or the whole wallpaper palette of
+  iNiR / illogical-impulse.
 - Installing on Arch from the package file: `sudo pacman -U telegram-drive-*.pkg.tar.zst`.
   On Debian/Ubuntu: `sudo apt install ./telegram-drive_*.deb`. On Fedora:
-  `sudo dnf install ./telegram-drive-*.rpm`.
+  `sudo dnf install ./telegram-drive-*.rpm`. Flatpak: `flatpak install --user telegram-drive.flatpak` (it signs
+  in separately from a natively installed copy).
 - Windows: the installers aren't code-signed, so SmartScreen warns on first run
   (*More info → Run anyway*).
 

@@ -1,0 +1,39 @@
+# Flatpak of the desktop app. Repackages the prebuilt app image (bundled Java runtime included)
+# that CI makes with `./gradlew :desktop:createDistributable` (TelegramDrive-linux-x64.tar.gz),
+# like the Arch package. Built by the "flatpak" job in .github/workflows/desktop.yml:
+#   flatpak-builder --repo=repo build packaging/flatpak/io.github.chibisueru.TelegramDrive.yml
+app-id: io.github.chibisueru.TelegramDrive
+runtime: org.freedesktop.Platform
+runtime-version: '25.08'
+sdk: org.freedesktop.Sdk
+command: telegram-drive
+finish-args:
+  - --share=network
+  - --share=ipc
+  # Compose for Desktop draws through AWT, which runs on X11 (XWayland on Wayland desktops).
+  - --socket=x11
+  - --device=dri
+  - --socket=pulseaudio
+  # The file pickers are AWT/Swing dialogs, not the portal, so uploads and downloads need the home folder.
+  - --filesystem=home
+  # Colors follow the desktop: GTK 4's accent and iNiR / illogical-impulse's palette.
+  - --filesystem=xdg-config/gtk-4.0:ro
+  - --filesystem=~/.local/state/quickshell:ro
+modules:
+  - name: telegram-drive
+    buildsystem: simple
+    build-commands:
+      - tar -xzf TelegramDrive-linux-x64.tar.gz
+      - mkdir -p /app/lib /app/bin
+      - cp -a TelegramDrive /app/lib/telegram-drive
+      - ln -s /app/lib/telegram-drive/bin/TelegramDrive /app/bin/telegram-drive
+      - install -Dm644 io.github.chibisueru.TelegramDrive.desktop /app/share/applications/io.github.chibisueru.TelegramDrive.desktop
+      - for d in icons/*/; do install -Dm644 "$d/telegram-drive.png" "/app/share/icons/hicolor/$(basename "$d")/apps/io.github.chibisueru.TelegramDrive.png"; done
+    sources:
+      - type: file
+        path: TelegramDrive-linux-x64.tar.gz
+      - type: file
+        path: io.github.chibisueru.TelegramDrive.desktop
+      - type: dir
+        path: ../linux/icons
+        dest: icons

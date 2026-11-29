@@ -145,7 +145,7 @@ fun Viewer(c: AppContainer, start: DriveFile, siblings: List<DriveFile>, onDownl
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 when {
                     kind == FileKind.IMAGE && canPreviewImage(file.name) -> ImageView(c, file)
-                    kind == FileKind.VIDEO -> key(file.id) { VideoPlayerView(c, file) { toggleMedia = it } }
+                    kind == FileKind.VIDEO -> key(file.id) { VideoPlayerView(c, file, list.filter { isSubtitleFile(it.name) }, onToggleReady = { toggleMedia = it }) }
                     kind == FileKind.AUDIO -> MusicPlayerView(c, file, list.filter { kindOf(it.mimeType, it.name) == FileKind.AUDIO }) { toggleMedia = it }
                     kind == FileKind.PDF -> PdfFileView(c, file)
                     kind == FileKind.TEXT && file.size < 5_000_000 -> TextView(c, file)

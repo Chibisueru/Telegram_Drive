@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Telegram Drive
+GenericName=Cloud storage
+Comment=Cloud drive that stores your files in your own Telegram account
+Exec=telegram-drive %F
+Icon=io.github.chibisueru.TelegramDrive
+Terminal=false
+Categories=Network;FileTransfer;
+Keywords=cloud;drive;telegram;storage;backup;
+StartupWMClass=telegram-drive

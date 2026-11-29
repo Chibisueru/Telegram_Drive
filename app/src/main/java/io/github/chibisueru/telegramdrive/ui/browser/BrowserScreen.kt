@@ -78,6 +78,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
@@ -153,7 +154,9 @@ fun BrowserScreen(onOpenFile: (String) -> Unit) {
 
     LaunchedEffect(Unit) {
         vm.events.collect { e ->
-            val result = snackbar.showSnackbar(e.message, actionLabel = e.actionLabel, withDismissAction = e.actionLabel != null)
+            // With an action ("Undo") Material keeps a snackbar up forever unless it's given a duration.
+            val result = snackbar.showSnackbar(e.message, actionLabel = e.actionLabel, withDismissAction = e.actionLabel != null,
+                duration = if (e.actionLabel != null) SnackbarDuration.Long else SnackbarDuration.Short)
             if (result == SnackbarResult.ActionPerformed) e.action?.invoke()
         }
     }

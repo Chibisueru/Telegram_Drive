@@ -1,6 +1,28 @@
 package io.github.chibisueru.telegramdrive.desktop.ui
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.offset
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.Subtitles
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
+import io.github.chibisueru.telegramdrive.desktop.media.NO_SUBTITLES
+import io.github.chibisueru.telegramdrive.desktop.media.SubtitlePart
+import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -97,14 +119,24 @@ fun clock(ms: Long): String {
     return if (h > 0) "%d:%02d:%02d".format(h, m, s) else "%d:%02d".format(m, s)
 }
 
+/** Subtitle files that can go with a video. */
+fun isSubtitleFile(name: String) = name.substringAfterLast('.', "").lowercase() in setOf("srt", "ass", "ssa", "vtt", "sub", "sup")
+
 /**
  * Built-in video player: streams the file from Telegram through FFmpeg. Controls show on mouse
  * movement; Space plays/pauses (via [onToggleReady]); double-click toggles fullscreen.
+ * [subtitleFiles]: subtitle files in the same folder, offered in the tracks menu (one named like
+ * the video loads by itself when the video has no subtitles of its own).
  */
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
-fun VideoPlayerView(c: AppContainer, file: DriveFile, onToggleReady: (() -> Unit) -> Unit) {
-    val engine = remember(file.id) { MediaEngine(c.stream.urlFor(file), withVideo = true) }
+fun VideoPlayerView(
+    c: AppContainer, file: DriveFile, subtitleFiles: List<DriveFile>,
+    /** Where to read the video; the screenshot tool passes a local file. */
+    source: () -> String = { c.stream.urlFor(file) },
+    onToggleReady: (() -> Unit) -> Unit,
+) {
+    val engine = remember(file.id) { MediaEngine(source(), withVideo = true) }
     DisposableEffect(engine) {
         c.music.pause() // don't play over the music
         engine.setVolume(c.music.state.value.volume)
@@ -114,16 +146,34 @@ fun VideoPlayerView(c: AppContainer, file: DriveFile, onToggleReady: (() -> Unit
     }
     val s by engine.state.collectAsState()
     val fullscreen = LocalFullscreen.current
+    val scope = rememberCoroutineScope()
     var lastMove by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var controls by remember { mutableStateOf(true) }
+    var menuOpen by remember { mutableStateOf(false) }
+    var note by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(engine) {
         while (true) {
-            controls = !s.playing || System.currentTimeMillis() - lastMove < 2_500
+            controls = menuOpen || !s.playing || System.currentTimeMillis() - lastMove < 2_500
             delay(200)
         }
     }
 
-    Box(
+    fun loadSubtitles(f: DriveFile) = scope.launch {
+        note = "Loading ${f.name}…"
+        val local = runCatching { c.files.download(f.remoteId, priority = 32, messageId = f.messageId) }.getOrNull()
+        if (local == null) { note = "Couldn't download ${f.name}"; return@launch }
+        engine.addSubtitleFile(local.absolutePath, f.name) { ok -> note = if (ok) null else "Couldn't read ${f.name}" }
+    }
+    // A subtitle file named like the video ("Movie.srt", "Movie.en.srt") comes along by itself.
+    val opened = s.durationMs > 0 || s.frame != null
+    LaunchedEffect(engine, opened) {
+        if (!opened || s.subtitleTracks.isNotEmpty()) return@LaunchedEffect
+        val base = file.name.substringBeforeLast('.').lowercase()
+        subtitleFiles.firstOrNull { it.name.lowercase().startsWith(base) }?.let { loadSubtitles(it) }
+    }
+    LaunchedEffect(note) { if (note != null && !note!!.startsWith("Loading")) { delay(4_000); note = null } }
+
+    BoxWithConstraints(
         Modifier.fillMaxSize().background(Color.Black)
             .onPointerEvent(PointerEventType.Move) { lastMove = System.currentTimeMillis() }
             .pointerInput(engine) {
@@ -134,10 +184,34 @@ fun VideoPlayerView(c: AppContainer, file: DriveFile, onToggleReady: (() -> Unit
             },
         contentAlignment = Alignment.Center,
     ) {
-        s.frame?.let { Image(it, file.name, Modifier.fillMaxSize(), contentScale = ContentScale.Fit) }
+        // Where the picture sits, turned the way the file says (phone videos are often stored sideways).
+        val frame = s.frame
+        val sideways = s.rotation == 90 || s.rotation == 270
+        val fw = (if (sideways) frame?.height else frame?.width)?.toFloat() ?: 16f
+        val fh = (if (sideways) frame?.width else frame?.height)?.toFloat() ?: 9f
+        val boxW = constraints.maxWidth.toFloat(); val boxH = constraints.maxHeight.toFloat()
+        val fit = minOf(boxW / fw, boxH / fh)
+        val shownW = fw * fit; val shownH = fh * fit
+        if (frame != null) Canvas(Modifier.fillMaxSize()) {
+            val dw = frame.width * fit; val dh = frame.height * fit
+            rotate(s.rotation.toFloat()) {
+                drawImage(
+                    frame,
+                    dstOffset = IntOffset(((size.width - dw) / 2).roundToInt(), ((size.height - dh) / 2).roundToInt()),
+                    dstSize = IntSize(dw.roundToInt(), dh.roundToInt()),
+                    filterQuality = FilterQuality.Low,
+                )
+            }
+        }
+        SubtitleOverlay(s.subtitle, shownW, shownH, raised = controls)
         when {
             s.error != null -> Text("Can't play this video: ${s.error}", color = Color.White, textAlign = TextAlign.Center)
-            s.buffering || (s.frame == null && s.playing) -> CircularProgressIndicator(color = Color.White)
+            s.buffering || (s.frame == null && s.playing) -> CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
+        }
+        note?.let {
+            Surface(shape = RoundedCornerShape(12.dp), color = Color.Black.copy(alpha = 0.7f), modifier = Modifier.align(Alignment.TopCenter).padding(16.dp)) {
+                Text(it, color = Color.White, modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp))
+            }
         }
         AnimatedVisibility(controls, enter = fadeIn(), exit = fadeOut(), modifier = Modifier.align(Alignment.BottomCenter)) {
             Row(
@@ -149,6 +223,16 @@ fun VideoPlayerView(c: AppContainer, file: DriveFile, onToggleReady: (() -> Unit
                 }
                 SeekRow(s, onSeek = engine::seek, light = true, modifier = Modifier.weight(1f))
                 VolumeControl(c.music.state.collectAsState().value.volume, light = true) { v -> c.music.setVolume(v); engine.setVolume(v) }
+                Box {
+                    IconButton(onClick = { menuOpen = true }) { Icon(Icons.Filled.Subtitles, "Audio and subtitles", tint = Color.White) }
+                    TracksMenu(menuOpen, s, subtitleFiles, onDismiss = { menuOpen = false; lastMove = System.currentTimeMillis() },
+                        onAudio = engine::selectAudioTrack, onSubtitle = engine::selectSubtitleTrack, onSubtitleFile = { loadSubtitles(it) },
+                        onComputerFile = {
+                            Pickers.pickFiles("Open subtitles").firstOrNull()?.let { f ->
+                                engine.addSubtitleFile(f.absolutePath, f.name) { ok -> if (!ok) note = "Couldn't read ${f.name}" }
+                            }
+                        })
+                }
                 IconButton(onClick = { fullscreen.set(!fullscreen.isFullscreen()) }) {
                     Icon(if (fullscreen.isFullscreen()) Icons.Filled.FullscreenExit else Icons.Filled.Fullscreen, "Fullscreen", tint = Color.White)
                 }
@@ -156,6 +240,74 @@ fun VideoPlayerView(c: AppContainer, file: DriveFile, onToggleReady: (() -> Unit
         }
     }
 }
+
+/** Audio tracks (when there's a choice) and subtitles: the video's own, files in the folder, or one from the computer. */
+@Composable
+private fun TracksMenu(
+    open: Boolean, s: PlaybackState, subtitleFiles: List<DriveFile>, onDismiss: () -> Unit,
+    onAudio: (Int) -> Unit, onSubtitle: (Int) -> Unit, onSubtitleFile: (DriveFile) -> Unit, onComputerFile: () -> Unit,
+) {
+    DropdownMenu(open, onDismiss) {
+        @Composable fun header(text: String) = Text(text, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+        @Composable fun choice(label: String, selected: Boolean, onClick: () -> Unit) = DropdownMenuItem(
+            text = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 360.dp)) },
+            leadingIcon = { if (selected) Icon(Icons.Filled.Check, null) else Spacer(Modifier.size(24.dp)) },
+            onClick = { onClick(); onDismiss() },
+        )
+        if (s.audioTracks.size > 1) {
+            header("Audio")
+            s.audioTracks.forEach { t -> choice(t.label, t.id == s.audioTrack) { onAudio(t.id) } }
+            HorizontalDivider(Modifier.padding(vertical = 4.dp))
+        }
+        header("Subtitles")
+        choice("Off", s.subtitleTrack == NO_SUBTITLES) { onSubtitle(NO_SUBTITLES) }
+        s.subtitleTracks.forEach { t -> choice(t.label, t.id == s.subtitleTrack) { onSubtitle(t.id) } }
+        val loaded = s.subtitleTracks.map { it.label }.toSet()
+        subtitleFiles.filter { it.name !in loaded }.forEach { f -> choice(f.name, false) { onSubtitleFile(f) } }
+        DropdownMenuItem(
+            text = { Text("Open a file on this computer…") },
+            leadingIcon = { Icon(Icons.Filled.FolderOpen, null) },
+            onClick = { onDismiss(); onComputerFile() },
+        )
+    }
+}
+
+/**
+ * The subtitle on screen. Text sits near the bottom of the picture (higher while the controls
+ * show), white with a dark outline, sized to the picture; picture subtitles (DVD, Blu-ray) go
+ * where the file places them.
+ */
+@Composable
+private fun SubtitleOverlay(parts: List<SubtitlePart>, videoW: Float, videoH: Float, raised: Boolean) {
+    if (parts.isEmpty() || videoW <= 0f) return
+    val density = LocalDensity.current
+    Box(Modifier.size(with(density) { videoW.toDp() }, with(density) { videoH.toDp() })) {
+        parts.filter { it.image != null }.forEach { p ->
+            Image(p.image!!, null, contentScale = ContentScale.FillBounds, modifier = Modifier
+                .offset { IntOffset((p.left * videoW).roundToInt(), (p.top * videoH).roundToInt()) }
+                .size(with(density) { (p.width * videoW).toDp() }, with(density) { (p.height * videoH).toDp() }))
+        }
+        val text = parts.mapNotNull { it.text }.joinToString("\n")
+        if (text.isNotEmpty()) {
+            val size = with(density) { (videoH * 0.05f).coerceIn(14f * density.density, 48f * density.density).toSp() }
+            val lift by animateDpAsState(if (raised) 72.dp else 28.dp)
+            Box(Modifier.align(Alignment.BottomCenter).padding(bottom = lift, start = 24.dp, end = 24.dp)) {
+                val style = MaterialTheme.typography.bodyLarge.copy(fontSize = size, lineHeight = size * 1.2f, fontWeight = FontWeight.Medium, textAlign = TextAlign.Center)
+                // Outline underneath, fill on top: readable on any picture.
+                Text(text, style = style.copy(color = Color.Black, drawStyle = Stroke(width = with(density) { 3.dp.toPx() }, join = StrokeJoin.Round)))
+                Text(text, style = style.copy(color = Color.White))
+            }
+        }
+    }
+}
+
+/** The player's bars in the theme's (Material You) primary color; on the dark player the unplayed part is a faint white. */
+@Composable
+private fun playerSliderColors(onDark: Boolean) = if (onDark) {
+    val primary = MaterialTheme.colorScheme.primary
+    SliderDefaults.colors(thumbColor = primary, activeTrackColor = primary, inactiveTrackColor = Color.White.copy(alpha = 0.25f))
+} else SliderDefaults.colors()
 
 @Composable
 private fun SeekRow(s: PlaybackState, onSeek: (Long) -> Unit, light: Boolean, modifier: Modifier = Modifier) {
@@ -176,8 +328,7 @@ private fun SeekRow(s: PlaybackState, onSeek: (Long) -> Unit, light: Boolean, mo
             },
             onValueChangeFinished = { onSeek((dragValue * duration).toLong()); dragging = false },
             enabled = s.durationMs > 0,
-            colors = if (light) SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = Color.White, inactiveTrackColor = Color.White.copy(alpha = 0.3f))
-            else SliderDefaults.colors(),
+            colors = playerSliderColors(light),
             modifier = Modifier.weight(1f).padding(horizontal = 10.dp),
         )
         Text(if (s.durationMs > 0) clock(s.durationMs) else "--:--", color = color, style = MaterialTheme.typography.labelMedium)
@@ -194,8 +345,7 @@ private fun VolumeControl(volume: Float, light: Boolean, onChange: (Float) -> Un
         }
         Slider(
             value = volume, onValueChange = onChange, modifier = Modifier.width(110.dp),
-            colors = if (light) SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = Color.White, inactiveTrackColor = Color.White.copy(alpha = 0.3f))
-            else SliderDefaults.colors(),
+            colors = playerSliderColors(light),
         )
     }
 }

@@ -81,6 +81,7 @@ fun MediaPager(
     images: List<FileEntity>,
     initialId: String,
     onPageChanged: (FileEntity) -> Unit,
+    onImageTap: () -> Unit = {},
     videoPage: @Composable (file: FileEntity, current: Boolean) -> Unit,
 ) {
     val start = remember { images.indexOfFirst { it.id == initialId }.coerceAtLeast(0) }
@@ -104,14 +105,14 @@ fun MediaPager(
         if (kindOf(file.mimeType, file.name) == FileKind.VIDEO) {
             videoPage(file, page == pagerState.currentPage)
         } else {
-            ImagePage(file, onZoomChanged = { if (page == pagerState.currentPage) zoomed = it })
+            ImagePage(file, onZoomChanged = { if (page == pagerState.currentPage) zoomed = it }, onTap = onImageTap)
         }
     }
 }
 
 /** One image: its thumbnail while the full image downloads, then the zoomable image. */
 @Composable
-private fun ImagePage(file: FileEntity, onZoomChanged: (Boolean) -> Unit) {
+private fun ImagePage(file: FileEntity, onZoomChanged: (Boolean) -> Unit, onTap: () -> Unit) {
     val context = LocalContext.current
     val files = context.container.files
     var state by remember(file.id) { mutableStateOf<CacheState>(CacheState.Loading(0f)) }
@@ -130,7 +131,7 @@ private fun ImagePage(file: FileEntity, onZoomChanged: (Boolean) -> Unit) {
         }
     }
     when (val s = state) {
-        is CacheState.Ready -> ZoomableImage(s.file, onZoomChanged)
+        is CacheState.Ready -> ZoomableImage(s.file, onZoomChanged, onTap)
         else -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             thumb?.let {
                 AsyncImage(model = it, contentDescription = null, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize())
@@ -154,7 +155,7 @@ private fun ImagePage(file: FileEntity, onZoomChanged: (Boolean) -> Unit) {
  * an unzoomed image are left alone so the pager can swipe to the next image.
  */
 @Composable
-fun ZoomableImage(file: File, onZoomChanged: (Boolean) -> Unit = {}) {
+fun ZoomableImage(file: File, onZoomChanged: (Boolean) -> Unit = {}, onTap: () -> Unit = {}) {
     var scale by remember { mutableFloatStateOf(1f) }
     var offset by remember { mutableStateOf(Offset.Zero) }
     var size by remember { mutableStateOf(IntSize.Zero) }
@@ -179,7 +180,7 @@ fun ZoomableImage(file: File, onZoomChanged: (Boolean) -> Unit = {}) {
             .background(Color.Black)
             .onSizeChanged { size = it }
             .pointerInput(Unit) {
-                detectTapGestures(onDoubleTap = { tap ->
+                detectTapGestures(onTap = { onTap() }, onDoubleTap = { tap ->
                     if (scale > 1f) {
                         apply(1f, Offset.Zero)
                     } else {

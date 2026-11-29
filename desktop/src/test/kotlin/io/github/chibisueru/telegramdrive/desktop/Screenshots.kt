@@ -51,6 +51,27 @@ fun main(args: Array<String>) {
     }
     kotlinx.coroutines.runBlocking { io.github.chibisueru.telegramdrive.desktop.ui.SystemLookWatcher.refresh() }
     println("system look: " + io.github.chibisueru.telegramdrive.desktop.ui.SystemLookWatcher.look.value)
+    if (args.getOrNull(1) == "video") {
+        // The video player on local samples (make-media-samples.sh), a second or so in.
+        val samples = File("build/media-samples").absoluteFile
+        for ((name, sample) in listOf("video-subtitles" to "tracks.mkv", "video-rotated" to "rotated.mp4")) {
+            val f = File(samples, sample).takeIf { it.exists() } ?: continue
+            val doc = DriveFile("v", null, sample, "video/x-matroska", f.length(), 0, 1, "r")
+            val scene = ImageComposeScene(1280, 720, Density(1.25f)) {
+                TgDriveTheme(0) {
+                    Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
+                        io.github.chibisueru.telegramdrive.desktop.ui.VideoPlayerView(c, doc, emptyList(), source = { f.path }, onToggleReady = {})
+                    }
+                }
+            }
+            var t = 0L
+            repeat(60) { scene.render(t); t += 33_000_000L; Thread.sleep(25) }
+            File(out, "$name.png").writeBytes(scene.render(t).encodeToData(EncodedImageFormat.PNG)!!.bytes)
+            scene.close()
+            println("wrote $name.png")
+        }
+        exitProcess(0)
+    }
     if (configured) {
         shot("files-system", 0)
         shot("files-light", 1)

@@ -47,7 +47,21 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.filled.Subtitles
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.RadioButton
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.media3.common.C
 import androidx.media3.common.Player
+import androidx.media3.common.TrackSelectionOverride
+import androidx.media3.common.Tracks
+import androidx.media3.ui.DefaultTrackNameProvider
+import androidx.media3.ui.SubtitleView
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.PlayerView
 import coil3.compose.AsyncImage
@@ -60,10 +74,17 @@ import java.io.File
  * A video inside the photo/video pager. Only the page on screen plays; the others show their
  * thumbnail. The controls are drawn in Compose and the video view takes no touches itself, so
  * swiping left/right still moves to the next photo or video.
+ *
+ * [controls] is shared with the viewer: the title bar, these controls and the system bars show
+ * and hide together (a tap toggles them; they hide after a few seconds of playback).
  */
 @OptIn(UnstableApi::class)
+@kotlin.OptIn(ExperimentalMaterial3Api::class) // ModalBottomSheet (androidx's OptIn above only covers Media3)
 @Composable
-fun VideoPage(vm: ViewerViewModel, file: FileEntity, current: Boolean, fullscreen: Boolean, onFullscreen: (Boolean) -> Unit) {
+fun VideoPage(
+    vm: ViewerViewModel, file: FileEntity, current: Boolean, fullscreen: Boolean, onFullscreen: (Boolean) -> Unit,
+    controls: Boolean, onControls: (Boolean) -> Unit,
+) {
     if (!current) {
         VideoPoster(file)
         return
@@ -76,10 +97,13 @@ fun VideoPage(vm: ViewerViewModel, file: FileEntity, current: Boolean, fullscree
     var buffering by remember { mutableStateOf(player.playbackState == Player.STATE_BUFFERING) }
     var position by remember { mutableLongStateOf(0L) }
     var duration by remember { mutableLongStateOf(0L) }
-    var controls by remember { mutableStateOf(true) }
     var lastTouch by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var dragging by remember { mutableStateOf(false) }
     var dragValue by remember { mutableFloatStateOf(0f) }
+    var tracks by remember { mutableStateOf(player.currentTracks) }
+    var trackSheet by remember { mutableStateOf(false) }
+    val shown by rememberUpdatedState(controls)
+    val setShown by rememberUpdatedState(onControls)
 
     DisposableEffect(player) {
         val listener = object : Player.Listener {
@@ -87,6 +111,7 @@ fun VideoPage(vm: ViewerViewModel, file: FileEntity, current: Boolean, fullscree
                 playing = p.isPlaying
                 buffering = p.playbackState == Player.STATE_BUFFERING
                 duration = p.duration.coerceAtLeast(0)
+                tracks = p.currentTracks
             }
         }
         player.addListener(listener)
@@ -96,8 +121,8 @@ fun VideoPage(vm: ViewerViewModel, file: FileEntity, current: Boolean, fullscree
         while (true) {
             position = player.currentPosition.coerceAtLeast(0)
             duration = player.duration.coerceAtLeast(0)
-            // Hide the controls after a few seconds of playback.
-            if (playing && !dragging && System.currentTimeMillis() - lastTouch > 3_000) controls = false
+            // Hide the controls (and the title and system bars) after a few seconds of playback.
+            if (shown && playing && !dragging && !trackSheet && System.currentTimeMillis() - lastTouch > 3_000) setShown(false)
             delay(250)
         }
     }
@@ -105,12 +130,12 @@ fun VideoPage(vm: ViewerViewModel, file: FileEntity, current: Boolean, fullscree
     Box(
         Modifier.fillMaxSize().background(Color.Black).pointerInput(player) {
             detectTapGestures(
-                onTap = { controls = !controls; lastTouch = System.currentTimeMillis() },
+                onTap = { setShown(!shown); lastTouch = System.currentTimeMillis() },
                 onDoubleTap = { offset ->
                     // Double-tap the left/right side to jump back/forward 10 seconds.
                     val forward = offset.x > size.width / 2
                     player.seekTo((player.currentPosition + if (forward) 10_000 else -10_000).coerceIn(0, player.duration.coerceAtLeast(0)))
-                    controls = true; lastTouch = System.currentTimeMillis()
+                    setShown(true); lastTouch = System.currentTimeMillis()
                 },
             )
         },
@@ -125,11 +150,15 @@ fun VideoPage(vm: ViewerViewModel, file: FileEntity, current: Boolean, fullscree
                     this.player = player
                 }
             },
-            update = { it.player = player },
+            update = {
+                it.player = player
+                // Keep subtitles above the controls while they show.
+                it.subtitleView?.setBottomPaddingFraction(if (controls) 0.2f else SubtitleView.DEFAULT_BOTTOM_PADDING_FRACTION)
+            },
             onRelease = { it.player = null },
             modifier = Modifier.fillMaxSize(),
         )
-        if (buffering) CircularProgressIndicator(Modifier.align(Alignment.Center), color = Color.White)
+        if (buffering) CircularProgressIndicator(Modifier.align(Alignment.Center), color = MaterialTheme.colorScheme.primary)
         AnimatedVisibility(controls, enter = fadeIn(), exit = fadeOut(), modifier = Modifier.fillMaxSize()) {
             Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.35f))) {
                 if (!buffering) FilledIconButton(
@@ -156,15 +185,73 @@ fun VideoPage(vm: ViewerViewModel, file: FileEntity, current: Boolean, fullscree
                         onValueChange = { dragging = true; dragValue = it; lastTouch = System.currentTimeMillis() },
                         onValueChangeFinished = { player.seekTo((dragValue * duration).toLong()); dragging = false },
                         enabled = duration > 0,
-                        colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = Color.White, inactiveTrackColor = Color.White.copy(alpha = 0.3f)),
+                        // The theme's (Material You) primary color; the unplayed part a faint white.
+                        colors = SliderDefaults.colors(
+                            thumbColor = MaterialTheme.colorScheme.primary,
+                            activeTrackColor = MaterialTheme.colorScheme.primary,
+                            inactiveTrackColor = Color.White.copy(alpha = 0.25f),
+                        ),
                         modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
                     )
                     Text(if (duration > 0) clock(duration) else "--:--", color = Color.White, style = MaterialTheme.typography.labelMedium)
+                    if (tracks.groups.any { it.type == C.TRACK_TYPE_TEXT } || tracks.groups.count { it.type == C.TRACK_TYPE_AUDIO } > 1) {
+                        IconButton(onClick = { trackSheet = true; lastTouch = System.currentTimeMillis() }) {
+                            Icon(Icons.Default.Subtitles, "Audio and subtitles", tint = Color.White)
+                        }
+                    }
                     IconButton(onClick = { onFullscreen(!fullscreen); lastTouch = System.currentTimeMillis() }) {
                         Icon(if (fullscreen) Icons.Default.FullscreenExit else Icons.Default.Fullscreen, "Fullscreen", tint = Color.White)
                     }
                 }
             }
+        }
+    }
+
+    if (trackSheet) {
+        ModalBottomSheet(onDismissRequest = { trackSheet = false; lastTouch = System.currentTimeMillis() }) {
+            TrackChoices(player, tracks) { trackSheet = false; lastTouch = System.currentTimeMillis() }
+        }
+    }
+}
+
+/** Audio tracks (when there's more than one) and subtitles (the video's own and files from its folder). */
+@OptIn(UnstableApi::class)
+@Composable
+private fun TrackChoices(player: Player, tracks: Tracks, onDone: () -> Unit) {
+    val names = DefaultTrackNameProvider(LocalContext.current.resources)
+    fun choices(type: Int) = tracks.groups.filter { it.type == type }.flatMap { g -> (0 until g.length).filter { g.isTrackSupported(it) }.map { g to it } }
+    val audio = choices(C.TRACK_TYPE_AUDIO)
+    val text = choices(C.TRACK_TYPE_TEXT)
+    val textOff = player.trackSelectionParameters.disabledTrackTypes.contains(C.TRACK_TYPE_TEXT) || text.none { (g, i) -> g.isTrackSelected(i) }
+    fun select(g: Tracks.Group, i: Int) {
+        player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+            .setTrackTypeDisabled(g.type, false)
+            .setOverrideForType(TrackSelectionOverride(g.mediaTrackGroup, i))
+            .build()
+        onDone()
+    }
+    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).navigationBarsPadding().padding(bottom = 16.dp)) {
+        @Composable fun header(t: String) = Text(t, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.padding(horizontal = 24.dp, vertical = 12.dp))
+        @Composable fun row(label: String, selected: Boolean, onClick: () -> Unit) = Row(
+            Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            RadioButton(selected = selected, onClick = onClick)
+            Text(label, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.padding(start = 8.dp))
+        }
+        if (audio.size > 1) {
+            header("Audio")
+            audio.forEach { (g, i) -> row(names.getTrackName(g.getTrackFormat(i)), g.isTrackSelected(i)) { select(g, i) } }
+        }
+        header("Subtitles")
+        row("Off", textOff) {
+            player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).build()
+            onDone()
+        }
+        text.forEach { (g, i) ->
+            val f = g.getTrackFormat(i)
+            row(f.label?.takeIf { it.isNotBlank() } ?: names.getTrackName(f), !textOff && g.isTrackSelected(i)) { select(g, i) }
         }
     }
 }

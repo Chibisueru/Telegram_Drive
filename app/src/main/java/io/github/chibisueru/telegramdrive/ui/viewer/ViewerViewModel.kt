@@ -3,7 +3,9 @@ package io.github.chibisueru.telegramdrive.ui.viewer
 import androidx.annotation.OptIn
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
@@ -37,6 +39,19 @@ sealed interface CacheState {
     data class Failed(val message: String) : CacheState
 }
 
+/** Subtitle files that can go with a video. */
+fun isSubtitleFile(name: String) = subtitleMimeType(name) != null
+
+private fun subtitleMimeType(name: String): String? = when (name.substringAfterLast('.', "").lowercase()) {
+    "srt" -> MimeTypes.APPLICATION_SUBRIP
+    "vtt" -> MimeTypes.TEXT_VTT
+    "ass", "ssa" -> MimeTypes.TEXT_SSA
+    "ttml", "dfxp" -> MimeTypes.APPLICATION_TTML
+    else -> null
+}
+
+private const val MAX_SIDE_SUBTITLES = 8
+
 class ViewerViewModel(private val c: AppContainer, private val fileId: String) : ViewModel() {
     val file: StateFlow<FileEntity?> = c.dao.fileFlow(fileId).stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
@@ -46,6 +61,9 @@ class ViewerViewModel(private val c: AppContainer, private val fileId: String) :
 
     /** For the "Recent" view. */
     fun markOpened(id: String) = viewModelScope.launch { c.repository.markOpened(id) }
+
+    /** Subtitle files in the opened file's folder (kept up to date by [gallery]). */
+    @Volatile private var subtitleFiles: List<FileEntity> = emptyList()
 
     /**
      * The files you can step through from the opened one, from its folder in that folder's sort
@@ -59,6 +77,8 @@ class ViewerViewModel(private val c: AppContainer, private val fileId: String) :
         .flatMapLatest { opened ->
             if (opened == null) flowOf(null)
             else combine(c.dao.filesIn(opened.folderId), c.settings.flow) { files, s ->
+                // Subtitle files in the folder go along with its videos (see showVideo).
+                subtitleFiles = files.filter { isSubtitleFile(it.name) }
                 val group = groupOf(opened)
                 sortFiles(files.filter { groupOf(it) == group }, s.sortFor(folderSortKey(opened.folderId)))
             }
@@ -123,7 +143,11 @@ class ViewerViewModel(private val c: AppContainer, private val fileId: String) :
             // Stop fetching the video we swiped away from.
             streamingRemoteId?.takeIf { it != entity.remoteId }?.let { old -> c.scope.launch { c.files.cancelDownload(old) } }
             streamingRemoteId = entity.remoteId
-            p.setMediaItem(MediaItem.Builder().setMediaId(entity.id).setUri(TelegramDataSource.uriFor(entity.id)).build())
+            p.setMediaItem(
+                MediaItem.Builder().setMediaId(entity.id).setUri(TelegramDataSource.uriFor(entity.id))
+                    .setSubtitleConfigurations(sideSubtitles(entity))
+                    .build()
+            )
             p.prepare()
         }
         p.playWhenReady = true
@@ -131,6 +155,25 @@ class ViewerViewModel(private val c: AppContainer, private val fileId: String) :
     }
 
     fun pauseVideo() { _player?.pause() }
+
+    /**
+     * Subtitle files from the video's folder, offered as extra subtitle tracks. One named like
+     * the video ("Movie.srt", "Movie.en.srt") is switched on by default. Files named like the
+     * video come first; at most [MAX_SIDE_SUBTITLES], as the player reads each one.
+     */
+    private fun sideSubtitles(video: FileEntity): List<MediaItem.SubtitleConfiguration> {
+        val base = video.name.substringBeforeLast('.').lowercase()
+        return subtitleFiles
+            .mapNotNull { f -> subtitleMimeType(f.name)?.let { f to it } }
+            .sortedByDescending { (f, _) -> f.name.lowercase().startsWith(base) }
+            .take(MAX_SIDE_SUBTITLES)
+            .map { (f, mime) ->
+                MediaItem.SubtitleConfiguration.Builder(TelegramDataSource.uriFor(f.id))
+                    .setId(f.id).setMimeType(mime).setLabel(f.name)
+                    .setSelectionFlags(if (f.name.lowercase().startsWith(base)) C.SELECTION_FLAG_DEFAULT else 0)
+                    .build()
+            }
+    }
 
     /** Downloads the file to the cache for viewers that need the whole file (images, PDF, text). */
     fun ensureCached(onReady: ((File) -> Unit)? = null) {

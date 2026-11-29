@@ -106,7 +106,7 @@ fun SettingsScreen(c: AppContainer, onSignedOut: () -> Unit, onMessage: (String)
                 Column(Modifier.weight(1f).padding(start = 16.dp)) {
                     Text("Use system accent color", style = MaterialTheme.typography.bodyLarge)
                     Text(
-                        if (look.accent != null) "Colors follow your desktop's accent color" else "Your desktop doesn't set an accent color, so the app's blue is used",
+                        if (look.palette != null) "Colors follow your desktop's color scheme" else if (look.accent != null) "Colors follow your desktop's accent color" else "Your desktop doesn't set an accent color, so the app's blue is used",
                         style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }

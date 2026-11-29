@@ -7,6 +7,8 @@ import android.content.ContextWrapper
 import android.content.Intent
 import android.content.pm.ActivityInfo
 import androidx.annotation.OptIn
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -50,6 +52,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
@@ -110,46 +113,50 @@ fun ViewerScreen(fileId: String, onBack: () -> Unit) {
     // Photos and videos can be swiped through; the bar and its actions follow the one on screen.
     var pageId by rememberSaveable { mutableStateOf(fileId) }
     val shown = if (media) gallery?.firstOrNull { it.id == pageId } ?: entity else entity
+    // Photos and videos: the title bar floats over the picture and hides with a tap (videos also
+    // hide it, with their controls and the system bars, a few seconds into playback).
+    var chrome by rememberSaveable { mutableStateOf(true) }
 
-    FullscreenEffect(fullscreen)
+    FullscreenEffect(fullscreen, hideBars = fullscreen || (media && !chrome))
+
+    val topBar: @Composable () -> Unit = {
+        TopAppBar(
+            title = {
+                Column {
+                    Text(shown.name, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
+                    val list = gallery
+                    if (media && list != null && list.size > 1) {
+                        Text(
+                            "${list.indexOfFirst { it.id == shown.id } + 1} of ${list.size}",
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                }
+            },
+            navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } },
+            actions = {
+                IconButton(onClick = { vm.withLocalFile(shown) { share(context, shown, it) } }) {
+                    Icon(Icons.Default.Share, "Share")
+                }
+                IconButton(onClick = { vm.download(shown) }) { Icon(Icons.Default.Download, "Download") }
+                IconButton(onClick = { showInfo = true }) { Icon(Icons.Default.Info, "Details") }
+            },
+            colors = if (dark) TopAppBarDefaults.topAppBarColors(
+                containerColor = Color.Transparent,
+                titleContentColor = Color.White,
+                navigationIconContentColor = Color.White,
+                actionIconContentColor = Color.White,
+            ) else TopAppBarDefaults.topAppBarColors(),
+            modifier = if (dark) Modifier.background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.7f), Color.Transparent))) else Modifier,
+        )
+    }
 
     Scaffold(
         snackbarHost = { SnackbarHost(snackbar) },
         containerColor = if (dark) Color.Black else MaterialTheme.colorScheme.surface,
-        topBar = {
-            if (!fullscreen) {
-                TopAppBar(
-                    title = {
-                        Column {
-                            Text(shown.name, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
-                            val list = gallery
-                            if (media && list != null && list.size > 1) {
-                                Text(
-                                    "${list.indexOfFirst { it.id == shown.id } + 1} of ${list.size}",
-                                    style = MaterialTheme.typography.bodySmall,
-                                )
-                            }
-                        }
-                    },
-                    navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } },
-                    actions = {
-                        IconButton(onClick = { vm.withLocalFile(shown) { share(context, shown, it) } }) {
-                            Icon(Icons.Default.Share, "Share")
-                        }
-                        IconButton(onClick = { vm.download(shown) }) { Icon(Icons.Default.Download, "Download") }
-                        IconButton(onClick = { showInfo = true }) { Icon(Icons.Default.Info, "Details") }
-                    },
-                    colors = if (dark) TopAppBarDefaults.topAppBarColors(
-                        containerColor = Color.Black,
-                        titleContentColor = Color.White,
-                        navigationIconContentColor = Color.White,
-                        actionIconContentColor = Color.White,
-                    ) else TopAppBarDefaults.topAppBarColors(),
-                )
-            }
-        },
+        topBar = { if (!media && !fullscreen) topBar() },
     ) { padding ->
-        Box(Modifier.fillMaxSize().padding(if (fullscreen) androidx.compose.foundation.layout.PaddingValues() else padding)) {
+        Box(Modifier.fillMaxSize().padding(if (media || fullscreen) androidx.compose.foundation.layout.PaddingValues() else padding)) {
             when (kind) {
                 FileKind.VIDEO, FileKind.IMAGE -> {
                     val list = gallery
@@ -162,11 +169,18 @@ fun ViewerScreen(fileId: String, onBack: () -> Unit) {
                             onPageChanged = { f ->
                                 pageId = f.id
                                 vm.markOpened(f.id)
+                                chrome = true
                                 if (kindOf(f.mimeType, f.name) != FileKind.VIDEO) fullscreen = false
                             },
-                            videoPage = { f, current -> VideoPage(vm, f, current, fullscreen) { fullscreen = it } },
+                            onImageTap = { chrome = !chrome },
+                            videoPage = { f, current ->
+                                VideoPage(vm, f, current, fullscreen, onFullscreen = { fullscreen = it }, controls = chrome, onControls = { chrome = it })
+                            },
                         )
                     }
+                    androidx.compose.animation.AnimatedVisibility(
+                        chrome && !fullscreen, enter = fadeIn(), exit = fadeOut(), modifier = Modifier.align(Alignment.TopCenter),
+                    ) { topBar() }
                 }
                 FileKind.PDF -> NeedsCache(vm, cache) { PdfViewer(it) }
                 FileKind.TEXT -> if (entity.size <= TEXT_PREVIEW_LIMIT) {
@@ -252,21 +266,21 @@ private fun CenterColumn(content: @Composable () -> Unit) {
     ) { content() }
 }
 
-/** Landscape + hidden system bars while a video is fullscreen. */
+/** Landscape while a video is fullscreen; system bars hidden when [hideBars] (swipe from an edge shows them for a moment). */
 @Composable
-private fun FullscreenEffect(fullscreen: Boolean) {
+private fun FullscreenEffect(fullscreen: Boolean, hideBars: Boolean) {
     val activity = LocalContext.current.findActivity() ?: return
     DisposableEffect(fullscreen) {
+        if (fullscreen) activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        onDispose { activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED }
+    }
+    DisposableEffect(hideBars) {
         val controller = WindowCompat.getInsetsController(activity.window, activity.window.decorView)
-        if (fullscreen) {
-            activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        if (hideBars) {
             controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
             controller.hide(WindowInsetsCompat.Type.systemBars())
         }
-        onDispose {
-            activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-            controller.show(WindowInsetsCompat.Type.systemBars())
-        }
+        onDispose { controller.show(WindowInsetsCompat.Type.systemBars()) }
     }
 }
 

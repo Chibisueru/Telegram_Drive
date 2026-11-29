@@ -64,6 +64,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
@@ -132,7 +133,9 @@ fun BrowserScreen(c: AppContainer, state: BrowserState) {
 
     LaunchedEffect(state.message) {
         val m = state.message ?: return@LaunchedEffect
-        val result = snackbar.showSnackbar(m.text, m.actionLabel, withDismissAction = m.actionLabel == null)
+        // With an action ("Undo") Material keeps a snackbar up forever unless it's given a duration.
+        val result = snackbar.showSnackbar(m.text, m.actionLabel, withDismissAction = m.actionLabel == null,
+            duration = if (m.actionLabel != null) SnackbarDuration.Long else SnackbarDuration.Short)
         if (result == SnackbarResult.ActionPerformed) m.action?.invoke()
         state.message = null
     }
