@@ -23,7 +23,7 @@ modules:
   - name: telegram-drive
     buildsystem: simple
     build-commands:
-      - tar -xzf TelegramDrive-linux-x64.tar.gz
+      - tar --no-same-owner -xzf TelegramDrive-linux-x64.tar.gz
       - mkdir -p /app/lib /app/bin
       - cp -a TelegramDrive /app/lib/telegram-drive
       - ln -s /app/lib/telegram-drive/bin/TelegramDrive /app/bin/telegram-drive
