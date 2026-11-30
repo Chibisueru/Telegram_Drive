@@ -128,6 +128,8 @@ compose.desktop {
 // The tests use the bundled libass too.
 val nativeDir: String = layout.projectDirectory.dir("native/" + (if ("windows" in hostOs) "windows-" else if ("mac" in hostOs) "macos-" else "linux-") + hostArch).asFile.absolutePath
 tasks.test {
+    // Never the user's own session and settings.
+    systemProperty("tgdrive.home", layout.buildDirectory.dir("test-home").get().asFile.absolutePath)
     systemProperty("compose.application.resources.dir", nativeDir)
 }
 

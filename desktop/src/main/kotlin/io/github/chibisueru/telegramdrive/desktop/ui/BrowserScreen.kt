@@ -1,5 +1,7 @@
 package io.github.chibisueru.telegramdrive.desktop.ui
 
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.Crossfade
 import androidx.compose.foundation.ContextMenuArea
 import androidx.compose.foundation.ContextMenuItem
 import androidx.compose.foundation.Image
@@ -253,44 +255,48 @@ fun BrowserScreen(c: AppContainer, state: BrowserState) {
                 }
             }
 
-            // ---- Quick access ----
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Chip("My Drive", Icons.Filled.Folder, state.special == null && !state.searching) { state.openFolder(null) }
-                Chip("Favorites", Icons.Filled.Star, state.special == Special.FAVORITES) { state.openSpecial(Special.FAVORITES) }
-                Chip("Recent", Icons.Filled.History, state.special == Special.RECENT) { state.openSpecial(Special.RECENT) }
-                Chip("Trash", Icons.Filled.Delete, inTrash) { state.openSpecial(Special.TRASH) }
-                Spacer(Modifier.weight(1f))
-                if (inTrash) {
-                    Text("Items are deleted for good after $TRASH_DAYS days", style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    TextButton(onClick = { emptyingTrash = true }, enabled = items.isNotEmpty()) { Text("Empty trash") }
-                }
-            }
-
-            // ---- Selection bar ----
-            if (selected.isNotEmpty()) {
-                Surface(
-                    color = MaterialTheme.colorScheme.secondaryContainer,
-                    shape = RoundedCornerShape(16.dp),
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
-                ) {
-                    Row(Modifier.padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        IconButton(onClick = { state.selection = emptySet() }) { Icon(Icons.Filled.Close, "Clear selection") }
-                        Text("${selected.size} selected", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
-                        Action(Icons.Filled.SelectAll, "Select all") { state.selection = items.map { it.id }.toSet() }
+            // ---- Quick access, or the selection bar in its place ---- (the same height, so the files don't move)
+            // The last selection, for while the bar fades away.
+            var shownSelection by remember { mutableStateOf(selected) }
+            if (selected.isNotEmpty()) shownSelection = selected
+            Crossfade(selected.isNotEmpty(), Modifier.fillMaxWidth().height(56.dp), animationSpec = tween(120)) { selecting ->
+                if (selecting) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.secondaryContainer,
+                        shape = RoundedCornerShape(16.dp),
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                    ) {
+                        Row(Modifier.padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            IconButton(onClick = { state.selection = emptySet() }) { Icon(Icons.Filled.Close, "Clear selection") }
+                            Text("${shownSelection.size} selected", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+                            Action(Icons.Filled.SelectAll, "Select all") { state.selection = items.map { it.id }.toSet() }
+                            if (inTrash) {
+                                Action(Icons.Filled.Restore, "Restore") { if (selected.isNotEmpty()) state.restore(selected) }
+                                Action(Icons.Filled.DeleteForever, "Delete forever") { if (selected.isNotEmpty()) deleting = selected }
+                            } else {
+                                if (shownSelection.any { it is DriveItem.Doc }) Action(Icons.Filled.Download, "Download") { if (selected.isNotEmpty()) state.download(selected) }
+                                Action(Icons.AutoMirrored.Filled.DriveFileMove, "Move to…") { if (selected.isNotEmpty()) moving = selected }
+                                if (shownSelection.all { it.starred }) Action(Icons.Filled.Star, "Remove from Favorites") { if (selected.isNotEmpty()) state.setStarred(selected, false) }
+                                else Action(Icons.Outlined.StarOutline, "Add to Favorites") { if (selected.isNotEmpty()) state.setStarred(selected, true) }
+                                Action(Icons.Outlined.Delete, "Move to trash") { if (selected.isNotEmpty()) state.trash(selected) }
+                            }
+                        }
+                    }
+                } else {
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Chip("My Drive", Icons.Filled.Folder, state.special == null && !state.searching) { state.openFolder(null) }
+                        Chip("Favorites", Icons.Filled.Star, state.special == Special.FAVORITES) { state.openSpecial(Special.FAVORITES) }
+                        Chip("Recent", Icons.Filled.History, state.special == Special.RECENT) { state.openSpecial(Special.RECENT) }
+                        Chip("Trash", Icons.Filled.Delete, inTrash) { state.openSpecial(Special.TRASH) }
+                        Spacer(Modifier.weight(1f))
                         if (inTrash) {
-                            Action(Icons.Filled.Restore, "Restore") { state.restore(selected) }
-                            Action(Icons.Filled.DeleteForever, "Delete forever") { deleting = selected }
-                        } else {
-                            if (selected.any { it is DriveItem.Doc }) Action(Icons.Filled.Download, "Download") { state.download(selected) }
-                            Action(Icons.AutoMirrored.Filled.DriveFileMove, "Move to…") { moving = selected }
-                            if (selected.all { it.starred }) Action(Icons.Filled.Star, "Remove from Favorites") { state.setStarred(selected, false) }
-                            else Action(Icons.Outlined.StarOutline, "Add to Favorites") { state.setStarred(selected, true) }
-                            Action(Icons.Outlined.Delete, "Move to trash") { state.trash(selected) }
+                            Text("Items are deleted for good after $TRASH_DAYS days", style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            TextButton(onClick = { emptyingTrash = true }, enabled = items.isNotEmpty()) { Text("Empty trash") }
                         }
                     }
                 }
@@ -461,11 +467,14 @@ private fun UploadButton(onFiles: () -> Unit, onFolder: () -> Unit) {
     }
 }
 
+/** The place for a row's checkbox, in front of its icon. */
+private val CHECKBOX_WIDTH = 42.dp
+
 @Composable
 private fun ListHeader(showLocation: Boolean) {
     Column {
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Spacer(Modifier.width(48.dp))
+            Spacer(Modifier.width(CHECKBOX_WIDTH + 48.dp))
             HeaderText("Name", Modifier.weight(1f))
             HeaderText("Added", Modifier.width(130.dp))
             HeaderText("Size", Modifier.width(90.dp))
@@ -495,13 +504,10 @@ private fun ListRow(
             .hoverable(hover).clickable(onClick = onClick).pointerHoverIcon(PointerIcon.Hand).padding(horizontal = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(Modifier.width(48.dp)) {
-            if (hovered || selecting) {
-                Checkbox(selected, { onToggle() }, Modifier.size(if (compact) 22.dp else 34.dp))
-            } else {
-                ItemIcon(c, item, if (compact) 22.dp else 34.dp)
-            }
+        Box(Modifier.width(CHECKBOX_WIDTH)) {
+            if (hovered || selecting) Checkbox(selected, { onToggle() }, Modifier.size(if (compact) 22.dp else 34.dp))
         }
+        Box(Modifier.width(48.dp)) { ItemIcon(c, item, if (compact) 22.dp else 34.dp) }
         Text(item.name, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
             style = if (compact) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.bodyLarge)
         if (item.starred) Icon(Icons.Filled.Star, "Favorite", Modifier.padding(horizontal = 8.dp).size(16.dp), tint = MaterialTheme.colorScheme.tertiary)
