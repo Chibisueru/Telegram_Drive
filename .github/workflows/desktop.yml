@@ -176,10 +176,19 @@ jobs:
           PATH="/tmp/venv/bin:$PATH" packaging/libass/build.sh macos
           otool -L desktop/native/macos-*/libass.dylib
       - name: Build the disk image
-        run: ./gradlew --no-configuration-cache -PdesktopOnly=true :desktop:createDistributable :desktop:packageDmg
+        run: |
+          ./gradlew --no-configuration-cache -PdesktopOnly=true :desktop:createDistributable
+          # Signed without a certificate ("ad hoc"), so macOS can tell the app isn't damaged.
+          codesign --force --deep -s - desktop/build/compose/binaries/main/app/TelegramDrive.app
+          ./gradlew --no-configuration-cache -PdesktopOnly=true :desktop:packageDmg -x :desktop:createDistributable
       - name: Check the packaged app
         run: |
-          app=desktop/build/compose/binaries/main/app/TelegramDrive.app/Contents/MacOS/TelegramDrive
+          # The one inside the disk image.
+          mkdir /tmp/dmg && hdiutil attach -nobrowse -readonly -mountpoint /tmp/dmg desktop/build/compose/binaries/main/dmg/*.dmg
+          ls -la /tmp/dmg
+          codesign --verify --deep --verbose /tmp/dmg/TelegramDrive.app
+          cp -R /tmp/dmg/TelegramDrive.app /tmp/ && hdiutil detach /tmp/dmg
+          app=/tmp/TelegramDrive.app/Contents/MacOS/TelegramDrive
           "$app" --selftest-telegram
           "$app" --selftest-media samples/tone.mp3 samples/tone.flac samples/video.mp4 samples/video.mkv samples/styled.mkv
           # Starts, and stays up with its window.
@@ -188,7 +197,6 @@ jobs:
           mkdir -p shots && screencapture -x shots/${{ matrix.arch }}.png || true
           cat app.log
           kill -0 $pid && kill $pid
-          codesign --verify --deep --verbose desktop/build/compose/binaries/main/app/TelegramDrive.app
       - name: Collect
         run: |
           mkdir out
