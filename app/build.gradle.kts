@@ -95,6 +95,9 @@ dependencies {
     implementation(libs.media3.datasource)
     implementation(libs.media3.ui)
     implementation(libs.media3.session)
+    // Styled (ASS/SSA) subtitles with the video's own fonts, drawn by libass.
+    implementation(libs.ass.media)
+    implementation(libs.ass.kt)
 
     implementation(libs.coil.compose)
     implementation(libs.coil.gif)

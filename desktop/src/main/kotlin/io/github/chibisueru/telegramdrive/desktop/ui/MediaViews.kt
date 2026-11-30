@@ -107,10 +107,14 @@ import io.github.chibisueru.telegramdrive.desktop.media.MediaEngine
 import io.github.chibisueru.telegramdrive.desktop.media.Music
 import io.github.chibisueru.telegramdrive.desktop.media.PlaybackState
 import io.github.chibisueru.telegramdrive.desktop.media.Repeat
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 
 /** Lets the video player put the window in and out of fullscreen. */
 class FullscreenControl(val isFullscreen: () -> Boolean, val set: (Boolean) -> Unit)
+/** Quits the app (closing the window may only hide it). */
+val LocalQuit = compositionLocalOf { {} }
 val LocalFullscreen = compositionLocalOf { FullscreenControl({ false }, {}) }
 
 fun clock(ms: Long): String {
@@ -132,6 +136,8 @@ fun isSubtitleFile(name: String) = name.substringAfterLast('.', "").lowercase() 
 @Composable
 fun VideoPlayerView(
     c: AppContainer, file: DriveFile, subtitleFiles: List<DriveFile>,
+    /** Fonts in the same folder, for styled subtitles whose video doesn't bring them. */
+    fontFiles: List<DriveFile> = emptyList(),
     /** Where to read the video; the screenshot tool passes a local file. */
     source: () -> String = { c.stream.urlFor(file) },
     onToggleReady: (() -> Unit) -> Unit,
@@ -141,8 +147,12 @@ fun VideoPlayerView(
         c.music.pause() // don't play over the music
         engine.setVolume(c.music.state.value.volume)
         engine.play()
+        c.video = engine
         onToggleReady { engine.toggle() }
-        onDispose { engine.close() }
+        onDispose {
+            if (c.video === engine) c.video = null
+            engine.close()
+        }
     }
     val s by engine.state.collectAsState()
     val fullscreen = LocalFullscreen.current
@@ -163,6 +173,12 @@ fun VideoPlayerView(
         val local = runCatching { c.files.download(f.remoteId, priority = 32, messageId = f.messageId) }.getOrNull()
         if (local == null) { note = "Couldn't download ${f.name}"; return@launch }
         engine.addSubtitleFile(local.absolutePath, f.name) { ok -> note = if (ok) null else "Couldn't read ${f.name}" }
+    }
+    if (s.styledSubtitles) LaunchedEffect(engine) {
+        for (f in fontFiles.filter { it.size < 30_000_000 }.take(30)) {
+            val local = runCatching { c.files.download(f.remoteId, priority = 24, messageId = f.messageId) }.getOrNull() ?: continue
+            withContext(Dispatchers.IO) { runCatching { engine.addFont(f.name, local.readBytes()) } }
+        }
     }
     // A subtitle file named like the video ("Movie.srt", "Movie.en.srt") comes along by itself.
     val opened = s.durationMs > 0 || s.frame != null
@@ -192,6 +208,7 @@ fun VideoPlayerView(
         val boxW = constraints.maxWidth.toFloat(); val boxH = constraints.maxHeight.toFloat()
         val fit = minOf(boxW / fw, boxH / fh)
         val shownW = fw * fit; val shownH = fh * fit
+        if (frame != null) LaunchedEffect(engine, shownW, shownH) { engine.setDisplaySize(shownW.roundToInt(), shownH.roundToInt()) }
         if (frame != null) Canvas(Modifier.fillMaxSize()) {
             val dw = frame.width * fit; val dh = frame.height * fit
             rotate(s.rotation.toFloat()) {

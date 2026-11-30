@@ -78,6 +78,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.ui.input.pointer.isCtrlPressed as isCtrlDown
+import androidx.compose.ui.input.pointer.isMetaPressed as isMetaDown
 import androidx.compose.ui.input.pointer.isShiftPressed
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -97,6 +98,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isMetaPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
@@ -106,6 +108,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.chibisueru.telegramdrive.desktop.AppContainer
+import io.github.chibisueru.telegramdrive.desktop.AppDirs
 import io.github.chibisueru.telegramdrive.desktop.data.SortMode
 import io.github.chibisueru.telegramdrive.desktop.data.TRASH_DAYS
 import io.github.chibisueru.telegramdrive.desktop.data.ViewMode
@@ -154,7 +157,7 @@ fun BrowserScreen(c: AppContainer, state: BrowserState) {
         focus.requestFocus()
         val mods = windowInfo.keyboardModifiers
         when {
-            mods.isCtrlDown -> {
+            mods.isCtrlDown || (AppDirs.isMac && mods.isMetaDown) -> {
                 state.selection = if (item.id in state.selection) state.selection - item.id else state.selection + item.id
                 state.anchor = item.id
             }
@@ -197,7 +200,7 @@ fun BrowserScreen(c: AppContainer, state: BrowserState) {
             Modifier.fillMaxSize().focusRequester(focus).focusable().onKeyEvent { e ->
                 if (e.type != KeyEventType.KeyDown) return@onKeyEvent false
                 when {
-                    e.isCtrlPressed && e.key == Key.A -> { state.selection = items.map { it.id }.toSet(); true }
+                    (if (AppDirs.isMac) e.isMetaPressed else e.isCtrlPressed) && e.key == Key.A -> { state.selection = items.map { it.id }.toSet(); true }
                     e.key == Key.Escape -> { if (state.selection.isNotEmpty()) state.selection = emptySet() else state.goUp(idx); true }
                     e.key == Key.Backspace -> { state.goUp(idx); true }
                     e.key == Key.Enter && selected.size == 1 -> { state.open(selected[0], items); true }

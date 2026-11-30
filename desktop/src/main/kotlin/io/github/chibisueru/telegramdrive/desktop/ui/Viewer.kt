@@ -79,6 +79,7 @@ import io.github.chibisueru.telegramdrive.desktop.data.canPreviewImage
 import io.github.chibisueru.telegramdrive.desktop.data.formatDate
 import io.github.chibisueru.telegramdrive.desktop.data.formatSize
 import io.github.chibisueru.telegramdrive.desktop.data.kindOf
+import io.github.chibisueru.telegramdrive.desktop.media.MediaEngine
 import io.github.chibisueru.telegramdrive.desktop.data.openWithSystem
 import io.github.chibisueru.telegramdrive.desktop.data.safeFileName
 import kotlinx.coroutines.CancellationException
@@ -145,13 +146,15 @@ fun Viewer(c: AppContainer, start: DriveFile, siblings: List<DriveFile>, onDownl
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 when {
                     kind == FileKind.IMAGE && canPreviewImage(file.name) -> ImageView(c, file)
-                    kind == FileKind.VIDEO -> key(file.id) { VideoPlayerView(c, file, list.filter { isSubtitleFile(it.name) }, onToggleReady = { toggleMedia = it }) }
+                    kind == FileKind.VIDEO -> key(file.id) { VideoPlayerView(c, file, list.filter { isSubtitleFile(it.name) },
+                        fontFiles = list.filter { MediaEngine.isFontFile(it.name) }, onToggleReady = { toggleMedia = it }) }
                     kind == FileKind.AUDIO -> MusicPlayerView(c, file, list.filter { kindOf(it.mimeType, it.name) == FileKind.AUDIO }) { toggleMedia = it }
                     kind == FileKind.PDF -> PdfFileView(c, file)
                     kind == FileKind.TEXT && file.size < 5_000_000 -> TextView(c, file)
                     else -> ExternalView(c, file, kind)
                 }
-                if (list.size > 1 && !immersive) {
+                // Music has the player's own previous/next buttons.
+                if (list.size > 1 && !immersive && kind != FileKind.AUDIO) {
                     NavButton(Icons.AutoMirrored.Filled.KeyboardArrowLeft, "Previous", index > 0, Modifier.align(Alignment.CenterStart)) { step(-1) }
                     NavButton(Icons.AutoMirrored.Filled.KeyboardArrowRight, "Next", index < list.lastIndex, Modifier.align(Alignment.CenterEnd)) { step(1) }
                 }

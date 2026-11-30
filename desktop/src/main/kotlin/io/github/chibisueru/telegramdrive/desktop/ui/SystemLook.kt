@@ -32,6 +32,7 @@ data class SystemLook(
  *   from the wallpaper), else an accent override in GTK 4's gtk.css (matugen, pywal and other
  *   theming tools write one), else the freedesktop settings portal (GNOME, KDE, …), falling back
  *   to gsettings.
+ * - macOS: the appearance settings (light/dark and the accent color).
  * - Windows: the registry (light/dark app mode and the accent color).
  */
 object SystemLookWatcher {
@@ -48,7 +49,7 @@ object SystemLookWatcher {
     }
 
     suspend fun refresh() {
-        val now = withContext(Dispatchers.IO) { runCatching { if (AppDirs.isWindows) readWindows() else readLinux() }.getOrDefault(SystemLook()) }
+        val now = withContext(Dispatchers.IO) { runCatching { if (AppDirs.isWindows) readWindows() else if (AppDirs.isMac) readMac() else readLinux() }.getOrDefault(SystemLook()) }
         if (now != _look.value) _look.value = now
     }
 
@@ -163,6 +164,21 @@ object SystemLookWatcher {
         }
         return SystemLook(dark = light?.let { it == 0L }, accent = accent)
     }
+
+    private fun readMac() = SystemLook(
+        // The key only exists in dark mode.
+        dark = run("defaults", "read", "-g", "AppleInterfaceStyle")?.lowercase() == "dark",
+        accent = when (run("defaults", "read", "-g", "AppleAccentColor")) {
+            "-1" -> 0xFF8C8C8C
+            "0" -> 0xFFFF5257
+            "1" -> 0xFFF7821B
+            "2" -> 0xFFFFC600
+            "3" -> 0xFF62BA46
+            "5" -> 0xFFA550A7
+            "6" -> 0xFFF74F9E
+            else -> 0xFF007AFF // blue, or "multicolor"
+        }.toInt(),
+    )
 
     /** Runs a small command and returns its output, or null if it fails or takes too long. */
     private fun run(vararg command: String): String? = runCatching {

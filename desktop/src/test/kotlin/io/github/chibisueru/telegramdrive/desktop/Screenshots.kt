@@ -54,7 +54,7 @@ fun main(args: Array<String>) {
     if (args.getOrNull(1) == "video") {
         // The video player on local samples (make-media-samples.sh), a second or so in.
         val samples = File("build/media-samples").absoluteFile
-        for ((name, sample) in listOf("video-subtitles" to "tracks.mkv", "video-rotated" to "rotated.mp4")) {
+        for ((name, sample) in listOf("video-subtitles" to "tracks.mkv", "video-styled" to "styled.mkv", "video-rotated" to "rotated.mp4")) {
             val f = File(samples, sample).takeIf { it.exists() } ?: continue
             val doc = DriveFile("v", null, sample, "video/x-matroska", f.length(), 0, 1, "r")
             val scene = ImageComposeScene(1280, 720, Density(1.25f)) {

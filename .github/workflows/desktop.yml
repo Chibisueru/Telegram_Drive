@@ -16,14 +16,43 @@ env:
   GRADLE_OPTS: -Dorg.gradle.jvmargs=-Xmx4g
 
 jobs:
+  libass:
+    name: libass (Linux, Windows) and test files
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/cache@v4
+        id: cache
+        with:
+          path: desktop/native
+          key: libass-${{ hashFiles('packaging/libass/build.sh') }}
+      - name: Build
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get update && sudo apt-get install -y libfontconfig-dev pkg-config
+          python3 -m venv /tmp/venv
+          /tmp/venv/bin/pip install ziglang==0.17.1 meson ninja
+          PATH="/tmp/venv/bin:$PATH" packaging/libass/build.sh
+      - name: Make a test video
+        run: |
+          sudo apt-get update && sudo apt-get install -y ffmpeg
+          desktop/make-media-samples.sh samples
+      - uses: actions/upload-artifact@v5
+        with: { name: libass, path: desktop/native, if-no-files-found: error }
+      - uses: actions/upload-artifact@v5
+        with: { name: samples, path: samples, if-no-files-found: error }
+
   linux:
     name: Linux (.deb, .rpm, app image)
+    needs: libass
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-java@v5
         with: { distribution: temurin, java-version: '21' }
       - uses: gradle/actions/setup-gradle@v5
+      - uses: actions/download-artifact@v6
+        with: { name: libass, path: desktop/native }
       - name: Install packaging tools
         run: sudo apt-get update && sudo apt-get install -y rpm ffmpeg
       - name: Build app image
@@ -34,7 +63,7 @@ jobs:
         run: |
           m=desktop/build/media-samples
           desktop/build/compose/binaries/main/app/TelegramDrive/bin/TelegramDrive --selftest-media \
-            $m/tone.mp3 $m/tone.flac $m/tone.opus $m/tone.ogg $m/tone.m4a $m/video.mp4 $m/video.webm $m/video.mkv $m/tracks.mkv
+            $m/tone.mp3 $m/tone.flac $m/tone.opus $m/tone.ogg $m/tone.m4a $m/video.mp4 $m/video.webm $m/video.mkv $m/tracks.mkv $m/styled.mkv
       - name: Build .deb and .rpm
         run: |
           version=$(grep '^app.versionName=' gradle.properties | cut -d= -f2)
@@ -90,21 +119,84 @@ jobs:
         with: { name: flatpak, path: out/*, if-no-files-found: error }
 
   windows:
-    name: Windows (.msi, .exe)
+    name: Windows (.msi)
+    needs: libass
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-java@v5
         with: { distribution: temurin, java-version: '21' }
       - uses: gradle/actions/setup-gradle@v5
-      - name: Build installers
-        run: ./gradlew --no-configuration-cache -PdesktopOnly=true :desktop:packageMsi :desktop:packageExe
+      - uses: actions/download-artifact@v6
+        with: { name: libass, path: desktop/native }
+      - uses: actions/download-artifact@v6
+        with: { name: samples, path: samples }
+      - name: Check styled subtitles in the packaged app
+        shell: pwsh
+        run: |
+          ./gradlew --no-configuration-cache -PdesktopOnly=true :desktop:createDistributable
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $p = Start-Process -Wait -PassThru -NoNewWindow -FilePath desktop/build/compose/binaries/main/app/TelegramDrive/TelegramDrive.exe `
+            -ArgumentList '--selftest-media', "$PWD/samples/styled.mkv" -RedirectStandardOutput out.txt -RedirectStandardError err.txt
+          Get-Content out.txt, err.txt
+          exit $p.ExitCode
+      - name: Build installer
+        run: ./gradlew --no-configuration-cache -PdesktopOnly=true :desktop:packageMsi
       - name: Collect
         shell: bash
         run: |
           mkdir out
           cp desktop/build/compose/binaries/main/msi/*.msi out/
-          cp desktop/build/compose/binaries/main/exe/*.exe out/
           ls -la out
       - uses: actions/upload-artifact@v5
         with: { name: windows, path: out/*, if-no-files-found: error }
+
+  macos:
+    name: macOS (.dmg, ${{ matrix.arch }})
+    needs: libass
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: apple-silicon, runner: macos-15 }
+          - { arch: intel, runner: macos-15-intel }
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
+        with: { distribution: temurin, java-version: '21' }
+      - uses: gradle/actions/setup-gradle@v5
+      - uses: actions/download-artifact@v6
+        with: { name: samples, path: samples }
+      - name: Build libass
+        run: |
+          python3 -m venv /tmp/venv
+          /tmp/venv/bin/pip install meson ninja
+          command -v pkg-config || brew install pkgconf
+          PATH="/tmp/venv/bin:$PATH" packaging/libass/build.sh macos
+          otool -L desktop/native/macos-*/libass.dylib
+      - name: Build the disk image
+        run: ./gradlew --no-configuration-cache -PdesktopOnly=true :desktop:createDistributable :desktop:packageDmg
+      - name: Check the packaged app
+        run: |
+          app=desktop/build/compose/binaries/main/app/TelegramDrive.app/Contents/MacOS/TelegramDrive
+          "$app" --selftest-telegram
+          "$app" --selftest-media samples/tone.mp3 samples/tone.flac samples/video.mp4 samples/video.mkv samples/styled.mkv
+          # Starts, and stays up with its window.
+          JAVA_TOOL_OPTIONS="-Dtgdrive.home=$RUNNER_TEMP/home" "$app" > app.log 2>&1 & pid=$!
+          sleep 20
+          mkdir -p shots && screencapture -x shots/${{ matrix.arch }}.png || true
+          cat app.log
+          kill -0 $pid && kill $pid
+          codesign --verify --deep --verbose desktop/build/compose/binaries/main/app/TelegramDrive.app
+      - name: Collect
+        run: |
+          mkdir out
+          version=$(grep '^app.versionName=' gradle.properties | cut -d= -f2)
+          cp desktop/build/compose/binaries/main/dmg/*.dmg "out/TelegramDrive-$version-macos-${{ matrix.arch }}.dmg"
+          ls -la out
+      - uses: actions/upload-artifact@v5
+        if: always()
+        with: { name: 'shots-${{ matrix.arch }}', path: shots, if-no-files-found: ignore }
+      - uses: actions/upload-artifact@v5
+        with: { name: 'macos-${{ matrix.arch }}', path: out/*, if-no-files-found: error }

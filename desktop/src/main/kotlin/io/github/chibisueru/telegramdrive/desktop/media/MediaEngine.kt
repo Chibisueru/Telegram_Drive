@@ -74,6 +74,8 @@ data class PlaybackState(
     /** [NO_SUBTITLES] when they're off. */
     val subtitleTrack: Int = NO_SUBTITLES,
     val subtitle: List<SubtitlePart> = emptyList(),
+    /** The subtitle on is a styled one, drawn with its own fonts (see [AssSubtitles]). */
+    val styledSubtitles: Boolean = false,
     val ended: Boolean = false,
     val error: String? = null,
 )
@@ -124,6 +126,22 @@ class MediaEngine(
     private var audioDone = false
     private var cues = ArrayList<Cue>()
     private var externalCues: List<Cue> = emptyList()
+    /** Styled subtitles. Stays null until the first one, or when libass isn't available. */
+    @Volatile private var ass: AssSubtitles? = null
+    private var assTried = false
+    private val fonts = ArrayList<Pair<String, ByteArray>>() // seen before [ass] was needed
+    private val subBitmaps = SubtitleBitmaps()
+    /** The frame on screen: gets its subtitle later if that wasn't ready in time. */
+    private var shownFrame: VideoFrame? = null
+    /** Bumped when subtitles drawn so far are out of date (other track, size or fonts). */
+    private var subsGen = 0
+    /** The size the picture has on screen, in pixels: subtitles are drawn at it, to be sharp. */
+    private var displaySize = 0 to 0
+    /** The video's own size, before any pixel aspect. */
+    @Volatile private var storedSize = 0 to 0
+    /** The loaded subtitle file is a styled one. */
+    private var externalStyled = false
+    private val replaced = ArrayDeque<StyledSubtitle>()
     private val freeBitmaps = ArrayDeque<Bitmap>()
     private val shownBitmaps = ArrayDeque<Bitmap>()
 
@@ -219,6 +237,7 @@ class MediaEngine(
      */
     fun addSubtitleFile(path: String, label: String, onResult: (Boolean) -> Unit = {}) {
         Thread({
+            synchronized(lock) { externalStyled = false }
             val loaded = runCatching { readSubtitleFile(path) }.getOrNull()?.takeIf { it.isNotEmpty() }
             onResult(loaded != null)
             if (loaded == null || closed) return@Thread
@@ -251,6 +270,23 @@ class MediaEngine(
         if (run) wall.resume() else wall.pause()
     }
 
+    /** A font for styled subtitles, besides the video's own and the installed ones. */
+    fun addFont(name: String, data: ByteArray) {
+        synchronized(lock) { ass ?: fonts.add(name to data) }
+        ass?.let { it.addFont(name, data); redrawSubtitles() }
+    }
+
+    /** Tells the engine how large the picture is on screen. */
+    fun setDisplaySize(w: Int, h: Int) {
+        synchronized(lock) {
+            if (w <= 0 || h <= 0 || displaySize == w to h) return
+            displaySize = w to h
+        }
+        redrawSubtitles()
+    }
+
+    private fun redrawSubtitles() = synchronized(lock) { subsGen++; lock.notifyAll() }
+
     // ---- Reader ----
 
     private fun readLoop() {
@@ -271,11 +307,16 @@ class MediaEngine(
             for (i in 0 until f.nb_streams()) streams += f.streams(i)
             setUpStreams(f)
             subCtx = subtitleIndex.takeIf { it >= 0 }?.let { openDecoder(streams[it], 1) }
+            if (hasVideo) {
+                readAttachedFonts()
+                startStyledTrack(subtitleIndex)
+            }
 
             if (hasAudio) threads += Thread({ audioLoop() }, "media-audio").apply { isDaemon = true; start() }
             if (hasVideo) {
                 threads += Thread({ videoDecodeLoop() }, "media-video").apply { isDaemon = true; start() }
                 threads += Thread({ presentLoop() }, "media-present").apply { isDaemon = true; start() }
+                threads += Thread({ subtitleLoop() }, "media-subtitles").apply { isDaemon = true; start() }
             } else if (!hasAudio) throw IllegalStateException("no sound or picture in this file")
 
             while (!closed) {
@@ -302,7 +343,9 @@ class MediaEngine(
                     if (id in streams.indices) {
                         streams[id].discard(AVDISCARD_DEFAULT)
                         subCtx = openDecoder(streams[id], 1)
+                        startStyledTrack(id)
                     }
+                    redrawSubtitles()
                 }
                 if (seekUs >= 0) {
                     av_seek_frame(f, -1, seekUs + startTimeUs, AVSEEK_FLAG_BACKWARD)
@@ -333,7 +376,11 @@ class MediaEngine(
                 when {
                     si == videoIndex && hasVideo -> push(videoPackets, pkt, si)
                     si == audioIndex && hasAudio -> push(audioPackets, pkt, si)
-                    si == subtitleIndex && subCtx != null -> { decodeSubtitle(subCtx!!, pkt, streams[si], toExternal = null); av_packet_unref(pkt) }
+                    si == subtitleIndex && subCtx != null -> {
+                        addStyledLine(si, pkt, streams[si], startTimeUs)
+                        decodeSubtitle(subCtx!!, pkt, streams[si], toExternal = null)
+                        av_packet_unref(pkt)
+                    }
                     else -> av_packet_unref(pkt)
                 }
             }
@@ -351,6 +398,7 @@ class MediaEngine(
                 frames.forEach { it.bitmap.close() }; frames.clear()
                 freeBitmaps.forEach { it.close() }; freeBitmaps.clear()
             }
+            synchronized(lock) { ass.also { ass = null } }?.close()
             subCtx?.let { avcodec_free_context(it) }
             av_packet_free(pkt)
             avformat_close_input(f)
@@ -411,6 +459,7 @@ class MediaEngine(
             val sar = par.sample_aspect_ratio()
             w = if (sar.num() > 0 && sar.den() > 0) (par.width() * sar.num().toDouble() / sar.den()).roundToInt() else par.width()
             h = par.height()
+            storedSize = par.width() to par.height()
             val matrix = av_packet_side_data_get(par.coded_side_data(), par.nb_coded_side_data(), AV_PKT_DATA_DISPLAYMATRIX)
             if (matrix != null && !matrix.isNull && matrix.data() != null) {
                 val deg = av_display_rotation_get(IntPointer(matrix.data()))
@@ -747,6 +796,7 @@ class MediaEngine(
         var shownGen = -1
         var lastPublish = 0L
         var shownCue: List<Cue>? = null
+        var shownSub: StyledSubtitle? = null
         while (!closed) {
             var show: VideoFrame? = null
             var notifyEnd = false
@@ -778,8 +828,26 @@ class MediaEngine(
                     while (shownBitmaps.size > SHOWN_KEEP) recycle(shownBitmaps.removeFirst())
                 }
                 val img = f.bitmap.asComposeImageBitmap()
-                _state.update { it.copy(frame = img) }
+                val sub = synchronized(lock) { shownFrame = f; f.subtitle.takeIf { f.subtitleGen == subsGen } }
+                if (sub != null) {
+                    shownSub = sub
+                    _state.update { it.copy(frame = img, subtitle = listOfNotNull(sub.picture?.part)) }
+                } else _state.update { it.copy(frame = img) }
             }
+            // The frame's subtitle may come after it: at the start, after a seek, while paused.
+            val styled = synchronized(lock) { styledTrack() != null }
+            if (styled) {
+                val late = synchronized(lock) { shownFrame?.let { f -> f.subtitle.takeIf { f.subtitleGen == subsGen } } }
+                if (late != null && late !== shownSub) {
+                    shownSub = late
+                    _state.update { it.copy(subtitle = listOfNotNull(late.picture?.part)) }
+                }
+                shownCue = null
+            } else if (shownSub != null) {
+                shownSub = null
+                _state.update { it.copy(subtitle = emptyList()) }
+            }
+            if (styled != _state.value.styledSubtitles) _state.update { it.copy(styledSubtitles = styled) }
             val now = System.currentTimeMillis()
             if (now - lastPublish > 100) {
                 lastPublish = now
@@ -791,7 +859,7 @@ class MediaEngine(
                     if (list === cues) cues.removeAll { it.endUs < t - 2_000_000 }
                     list.filter { t >= it.startUs && t < it.endUs }
                 }
-                if (active != shownCue) {
+                if (!styled && active != shownCue) {
                     shownCue = active
                     _state.update { it.copy(subtitle = active.flatMap(Cue::parts)) }
                 }
@@ -816,6 +884,109 @@ class MediaEngine(
     }
 
     // ---- Subtitles ----
+
+    /** The fonts inside the file (Matroska attachments). */
+    private fun readAttachedFonts() {
+        for (st in streams) {
+            val par = st.codecpar()
+            if (par.codec_type() != AVMEDIA_TYPE_ATTACHMENT || par.extradata_size() <= 0) continue
+            fun tag(k: String) = av_dict_get(st.metadata(), k, null as AVDictionaryEntry?, 0)?.value()?.string.orEmpty()
+            val name = tag("filename")
+            val mime = tag("mimetype").lowercase()
+            if ("font" !in mime && "opentype" !in mime && !isFontFile(name)) continue
+            val data = ByteArray(par.extradata_size()).also { par.extradata().position(0).get(it) }
+            addFont(name.ifEmpty { "font${st.index()}" }, data)
+        }
+    }
+
+    private fun styledRenderer(): AssSubtitles? = synchronized(lock) {
+        if (!assTried && !closed) {
+            assTried = true
+            ass = AssSubtitles.create()?.also { a -> fonts.forEach { (n, d) -> a.addFont(n, d) } }
+            fonts.clear()
+        }
+        ass
+    }
+
+    private fun startStyledTrack(id: Int) {
+        val st = streams.getOrNull(id) ?: return
+        if (st.codecpar().codec_id() != AV_CODEC_ID_ASS && st.codecpar().codec_id() != AV_CODEC_ID_SSA) return
+        val a = styledRenderer() ?: return
+        if (!a.hasTrack(id)) a.newTrack(id, extradata(st))
+    }
+
+    private fun extradata(st: AVStream): ByteArray {
+        val par = st.codecpar()
+        return ByteArray(par.extradata_size().coerceAtLeast(0)).also { if (it.isNotEmpty()) par.extradata().position(0).get(it) }
+    }
+
+    private fun addStyledLine(track: Int, pkt: AVPacket, st: AVStream, videoStartUs: Long) {
+        val a = ass ?: return
+        if (pkt.pts() == AV_NOPTS_VALUE || pkt.size() <= 0 || !a.hasTrack(track)) return
+        val data = ByteArray(pkt.size()).also { pkt.data().position(0).get(it) }
+        a.addLine(track, data, (toUs(pkt.pts(), st) - videoStartUs) / 1000, toUs(pkt.duration(), st) / 1000)
+    }
+
+    /** The styled track on now, if it is one. Under [lock]. */
+    private fun styledTrack(): Int? = subtitleIndex.takeIf { id ->
+        id >= 0 && (id < EXTERNAL_BASE || externalStyled) && ass?.hasTrack(id) == true
+    }
+
+    /**
+     * Draws the styled subtitles for frames waiting to be shown, ahead of time, so heavy ones
+     * don't hold up the picture and signs still move exactly with it.
+     */
+    private fun subtitleLoop() {
+        var last: StyledSubtitle? = null
+        try {
+            while (!closed) {
+                var frame: VideoFrame? = null
+                var track = 0
+                var size = 0 to 0
+                var wanted = 0
+                val sideways = _state.value.rotation.let { it == 90 || it == 270 }
+                synchronized(lock) {
+                    wanted = subsGen
+                    val t = styledTrack()
+                    fun VideoFrame.due() = subtitleGen != wanted
+                    if (t != null) {
+                        track = t
+                        frame = shownFrame?.takeIf { it.due() } ?: frames.firstOrNull { it.due() }
+                    }
+                    if (frame == null) lock.wait(50) else {
+                        val b = frame!!.bitmap
+                        val natural = if (sideways) b.height to b.width else b.width to b.height
+                        size = displaySize.takeIf { it.first > 0 } ?: natural
+                    }
+                }
+                val f = frame ?: continue
+                val a = ass ?: break
+                val (w, h) = size
+                val (vw, vh) = storedSize.let { if (sideways) it.second to it.first else it }
+                val r = a.render(track, f.ptsUs / 1000, w, h, vw, vh)
+                val result = if (!r.changed && last != null) last!!
+                else StyledSubtitle(r.drawing?.let { subBitmaps.picture(it, w, h) })
+                if (result !== last) {
+                    last?.let { old -> replaced.addLast(old) }
+                    last = result
+                }
+                synchronized(lock) {
+                    f.subtitle = result; f.subtitleGen = wanted
+                    // Pictures no frame uses any more.
+                    val used = HashSet<StyledSubtitle>()
+                    frames.forEach { it.subtitle?.let(used::add) }
+                    shownFrame?.subtitle?.let(used::add)
+                    replaced.removeAll { old -> (old !in used).also { gone -> if (gone) old.picture?.let(subBitmaps::retire) } }
+                    lock.notifyAll()
+                }
+            }
+        } catch (_: InterruptedException) {
+        } catch (e: Throwable) {
+            // Carry on without styling.
+            System.err.println("Styled subtitles stopped: $e")
+            synchronized(lock) { externalStyled = false; ass.also { ass = null } }?.close()
+        }
+    }
 
     private fun decodeSubtitle(ctx: AVCodecContext, pkt: AVPacket, st: AVStream, toExternal: MutableList<Cue>?) {
         val sub = AVSubtitle()
@@ -891,10 +1062,17 @@ class MediaEngine(
             val st = f.streams(i)
             ctx = openDecoder(st, 1) ?: return emptyList()
             val list = ArrayList<Cue>()
+            val id = st.codecpar().codec_id()
+            val styled = (id == AV_CODEC_ID_ASS || id == AV_CODEC_ID_SSA) && hasVideo
+            if (styled) styledRenderer()?.newTrack(EXTERNAL_BASE, extradata(st))
             while (av_read_frame(f, pkt) >= 0) {
-                if (pkt.stream_index() == i) decodeSubtitleExternal(ctx, pkt, st, list, startTimeUs)
+                if (pkt.stream_index() == i) {
+                    if (styled) addStyledLine(EXTERNAL_BASE, pkt, st, 0)
+                    decodeSubtitleExternal(ctx, pkt, st, list, startTimeUs)
+                }
                 av_packet_unref(pkt)
             }
+            synchronized(lock) { externalStyled = styled; subsGen++ }
             return list.sortedBy { it.startUs }
         } finally {
             ctx?.let { avcodec_free_context(it) }
@@ -955,7 +1133,13 @@ class MediaEngine(
         return buf.string.also { buf.close() }
     }
 
-    private data class VideoFrame(val ptsUs: Long, val bitmap: Bitmap)
+    private class VideoFrame(val ptsUs: Long, val bitmap: Bitmap) {
+        /** Its styled subtitle once drawn, good while [subtitleGen] is the current [subsGen]. Under [lock]. */
+        var subtitle: StyledSubtitle? = null
+        var subtitleGen = -1
+    }
+    /** Styled subtitles as drawn for one or more frames; no picture means there are none right then. */
+    private class StyledSubtitle(val picture: SubtitleBitmaps.Picture?)
     private data class Cue(val startUs: Long, val endUs: Long, val parts: List<SubtitlePart>)
 
     /** Compressed packets waiting for a decoder, with the time span they cover. */
@@ -1041,27 +1225,29 @@ class MediaEngine(
         override fun close() { closed = true }
     }
 
-    private companion object {
-        const val SAMPLE_RATE = 48_000
+    companion object {
+        fun isFontFile(name: String) = name.substringAfterLast('.', "").lowercase() in setOf("ttf", "otf", "ttc", "otc")
+
+        private const val SAMPLE_RATE = 48_000
         /** 16-bit stereo: 4 bytes per frame. 0.15 s of sound for music (volume changes are heard quickly), 0.25 s for video. */
-        const val MUSIC_BUFFER_BYTES = SAMPLE_RATE * 4 * 15 / 100
-        const val VIDEO_BUFFER_BYTES = SAMPLE_RATE * 4 / 4
+        private const val MUSIC_BUFFER_BYTES = SAMPLE_RATE * 4 * 15 / 100
+        private const val VIDEO_BUFFER_BYTES = SAMPLE_RATE * 4 / 4
         /** How far ahead the reader fills the packet queues, and the memory it may use for them. */
-        const val MAX_AHEAD_US = 20_000_000L
-        const val MAX_BYTES = 128L * 1024 * 1024
+        private const val MAX_AHEAD_US = 20_000_000L
+        private const val MAX_BYTES = 128L * 1024 * 1024
         /** Buffered before starting (after opening or seeking), and after running dry. */
-        const val START_VIDEO_US = 1_000_000L
-        const val START_MUSIC_US = 300_000L
-        const val REBUFFER_VIDEO_US = 3_000_000L
-        const val REBUFFER_MUSIC_US = 1_000_000L
+        private const val START_VIDEO_US = 1_000_000L
+        private const val START_MUSIC_US = 300_000L
+        private const val REBUFFER_VIDEO_US = 3_000_000L
+        private const val REBUFFER_MUSIC_US = 1_000_000L
         /** Memory for decoded frames waiting to be shown. */
-        const val FRAME_MEMORY = 192L * 1024 * 1024
-        const val SHOWN_KEEP = 3
+        private const val FRAME_MEMORY = 192L * 1024 * 1024
+        private const val SHOWN_KEEP = 3
         /** Track ids for subtitle files loaded next to the video. */
-        const val EXTERNAL_BASE = 100_000
+        private const val EXTERNAL_BASE = 100_000
 
         /** The largest monitor, in pixels: frames are never decoded to more than that. */
-        val maxScreen: Pair<Double, Double> by lazy {
+        private val maxScreen: Pair<Double, Double> by lazy {
             runCatching {
                 val devices = java.awt.GraphicsEnvironment.getLocalGraphicsEnvironment().screenDevices
                 val w = devices.maxOf { it.displayMode.width }; val h = devices.maxOf { it.displayMode.height }
@@ -1070,13 +1256,13 @@ class MediaEngine(
         }
 
         /** "jpn" → "ja": files tag tracks with 3-letter codes, Java names languages by 2-letter ones. */
-        val iso3to2: Map<String, String> by lazy {
+        private val iso3to2: Map<String, String> by lazy {
             Locale.getISOLanguages().associateBy { runCatching { Locale.of(it).isO3Language }.getOrDefault(it) } +
                 mapOf("fre" to "fr", "ger" to "de", "dut" to "nl", "chi" to "zh", "cze" to "cs", "gre" to "el", "per" to "fa", "rum" to "ro", "slo" to "sk", "alb" to "sq", "arm" to "hy", "baq" to "eu", "bur" to "my", "geo" to "ka", "ice" to "is", "mac" to "mk", "may" to "ms", "wel" to "cy", "tib" to "bo")
         }
 
         /** The text of an ASS event ("ReadOrder,Layer,Style,Name,MarginL,MarginR,MarginV,Effect,Text") without styling codes. */
-        fun assText(event: String): String? {
+        private fun assText(event: String): String? {
             val text = event.split(',', limit = 9).getOrNull(8) ?: event
             return text.replace(Regex("""\{[^}]*\}"""), "")
                 .replace("\\N", "\n").replace("\\n", "\n").replace("\\h", " ")

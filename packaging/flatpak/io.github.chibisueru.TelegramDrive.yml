@@ -14,6 +14,9 @@ finish-args:
   - --socket=x11
   - --device=dri
   - --socket=pulseaudio
+  # Tray icon and notifications.
+  - --talk-name=org.kde.StatusNotifierWatcher
+  - --talk-name=org.freedesktop.Notifications
   # The file pickers are AWT/Swing dialogs, not the portal, so uploads and downloads need the home folder.
   - --filesystem=home
   # Colors follow the desktop: GTK 4's accent and iNiR / illogical-impulse's palette.

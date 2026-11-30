@@ -7,12 +7,16 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsIgnoringVisibility
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Fullscreen
@@ -66,6 +70,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.PlayerView
 import coil3.compose.AsyncImage
 import io.github.chibisueru.telegramdrive.container
+import io.github.peerless2012.ass.media.kt.withAssSupport
 import io.github.chibisueru.telegramdrive.data.db.FileEntity
 import kotlinx.coroutines.delay
 import java.io.File
@@ -79,7 +84,7 @@ import java.io.File
  * and hide together (a tap toggles them; they hide after a few seconds of playback).
  */
 @OptIn(UnstableApi::class)
-@kotlin.OptIn(ExperimentalMaterial3Api::class) // ModalBottomSheet (androidx's OptIn above only covers Media3)
+@kotlin.OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class) // ModalBottomSheet, insets (androidx's OptIn above only covers Media3)
 @Composable
 fun VideoPage(
     vm: ViewerViewModel, file: FileEntity, current: Boolean, fullscreen: Boolean, onFullscreen: (Boolean) -> Unit,
@@ -90,8 +95,9 @@ fun VideoPage(
         return
     }
     val player = remember(file.id) { vm.showVideo(file) }
+    val ass = remember(player) { vm.assHandler }
     LifecycleResumeEffect(player) { onPauseOrDispose { player.pause() } }
-    DisposableEffect(file.id) { onDispose { vm.pauseVideo() } }
+    DisposableEffect(file.id) { onDispose { vm.pauseVideo(file.id) } }
 
     var playing by remember { mutableStateOf(player.isPlaying) }
     var buffering by remember { mutableStateOf(player.playbackState == Player.STATE_BUFFERING) }
@@ -148,6 +154,8 @@ fun VideoPage(
                     isFocusable = false
                     setShowBuffering(PlayerView.SHOW_BUFFERING_NEVER)
                     this.player = player
+                    // Styled subtitles are drawn on top of the plain ones' place, at the picture's size.
+                    if (ass != null) subtitleView?.withAssSupport(ass)
                 }
             },
             update = {
@@ -175,7 +183,9 @@ fun VideoPage(
                 ) { Icon(if (playing) Icons.Default.Pause else Icons.Default.PlayArrow, if (playing) "Pause" else "Play", Modifier.size(40.dp)) }
 
                 Row(
-                    Modifier.align(Alignment.BottomCenter).fillMaxWidth().navigationBarsPadding().padding(horizontal = 12.dp, vertical = 8.dp),
+                    // Room for the navigation bar even while it hides, so the controls fade out in place.
+                    Modifier.align(Alignment.BottomCenter).fillMaxWidth().windowInsetsPadding(WindowInsets.navigationBarsIgnoringVisibility)
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     val shownPos = if (dragging) (dragValue * duration).toLong() else position

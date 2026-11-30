@@ -13,10 +13,17 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.systemBarsIgnoringVisibility
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -80,7 +87,7 @@ import java.io.File
 /** Text files larger than this are not previewed inline. */
 private const val TEXT_PREVIEW_LIMIT = 4L * 1024 * 1024
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun ViewerScreen(fileId: String, onBack: () -> Unit) {
     val vm = appViewModel(key = fileId) { c, _ -> ViewerViewModel(c, fileId) }
@@ -147,6 +154,9 @@ fun ViewerScreen(fileId: String, onBack: () -> Unit) {
                 navigationIconContentColor = Color.White,
                 actionIconContentColor = Color.White,
             ) else TopAppBarDefaults.topAppBarColors(),
+            // Over a picture: room for the status bar even while it hides, so the title fades out in place.
+            windowInsets = if (dark) WindowInsets.systemBarsIgnoringVisibility.union(WindowInsets.displayCutout)
+                .only(WindowInsetsSides.Horizontal + WindowInsetsSides.Top) else TopAppBarDefaults.windowInsets,
             modifier = if (dark) Modifier.background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.7f), Color.Transparent))) else Modifier,
         )
     }

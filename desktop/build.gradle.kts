@@ -57,6 +57,12 @@ dependencies {
     implementation("org.bytedeco:javacpp:$javacvVersion:$javacppPlatform")
     implementation("org.bytedeco:ffmpeg:$ffmpegVersion")
     implementation("org.bytedeco:ffmpeg:$ffmpegVersion:$javacppPlatform")
+    // Calls libass (styled subtitles, see packaging/libass).
+    implementation("net.java.dev.jna:jna:5.19.1")
+    // D-Bus, for the tray icon and notifications on Linux.
+    implementation("com.github.hypfvieh:dbus-java-core:5.2.2")
+    implementation("com.github.hypfvieh:dbus-java-transport-native-unixsocket:5.2.2")
+    runtimeOnly("org.slf4j:slf4j-nop:2.0.17") // (its logging goes nowhere)
     // Built-in PDF viewer.
     implementation("org.apache.pdfbox:pdfbox:3.0.8")
     testImplementation(kotlin("test-junit"))
@@ -78,13 +84,15 @@ compose.desktop {
             "--add-opens=java.desktop/sun.awt.X11=ALL-UNNAMED",
         )
         nativeDistributions {
-            targetFormats(TargetFormat.Deb, TargetFormat.Rpm, TargetFormat.Msi, TargetFormat.Exe)
+            // libass, when packaging/libass/build.sh has made it. Without it styled subtitles are plain text.
+            appResourcesRootDir.set(layout.projectDirectory.dir("native"))
+            targetFormats(TargetFormat.Deb, TargetFormat.Rpm, TargetFormat.Msi, TargetFormat.Dmg)
             packageName = "TelegramDrive"
             packageVersion = providers.gradleProperty("app.versionName").get()
             description = "Cloud drive that stores your files in your own Telegram account"
             vendor = "Chibisueru"
             copyright = "© 2026 Chibisueru"
-            modules("java.naming", "jdk.unsupported", "jdk.crypto.ec")
+            modules("java.naming", "jdk.unsupported", "jdk.crypto.ec", "jdk.net", "jdk.security.auth")
 
             linux {
                 packageName = "telegram-drive"
@@ -94,6 +102,13 @@ compose.desktop {
                 menuGroup = "Network;FileTransfer"
                 shortcut = true
                 rpmLicenseType = "Unspecified"
+            }
+            macOS {
+                iconFile.set(project.file("icons/icon.icns"))
+                bundleID = "io.github.chibisueru.telegramdrive"
+                dockName = "Telegram Drive"
+                appCategory = "public.app-category.productivity"
+                minimumSystemVersion = "11.0"
             }
             windows {
                 iconFile.set(project.file("icons/icon.ico"))
@@ -110,6 +125,12 @@ compose.desktop {
     }
 }
 
+// The tests use the bundled libass too.
+val nativeDir: String = layout.projectDirectory.dir("native/" + (if ("windows" in hostOs) "windows-" else if ("mac" in hostOs) "macos-" else "linux-") + hostArch).asFile.absolutePath
+tasks.test {
+    systemProperty("compose.application.resources.dir", nativeDir)
+}
+
 // Headless screenshots of the main screens (for checking the UI without a display).
 tasks.register<JavaExec>("screenshots") {
     dependsOn("testClasses")
@@ -118,5 +139,6 @@ tasks.register<JavaExec>("screenshots") {
     val home = layout.buildDirectory.dir("screenshot-home").get().asFile
     systemProperty("tgdrive.home", home.absolutePath)
     systemProperty("java.awt.headless", "true")
+    systemProperty("compose.application.resources.dir", nativeDir)
     args(layout.buildDirectory.dir("screenshots").get().asFile.absolutePath, providers.gradleProperty("shotMode").getOrElse(""))
 }

@@ -1,5 +1,6 @@
 package io.github.chibisueru.telegramdrive.desktop.data
 
+import io.github.chibisueru.telegramdrive.desktop.AppDirs
 import java.awt.Desktop
 import java.io.File
 import java.net.URI
@@ -92,11 +93,8 @@ fun openWithSystem(file: File) {
             Desktop.getDesktop().open(file); return
         }
     }
-    if (!System.getProperty("os.name").lowercase().contains("windows")) {
-        ProcessBuilder("xdg-open", file.absolutePath).start()
-    } else {
-        ProcessBuilder("explorer.exe", file.absolutePath).start()
-    }
+    val command = if (AppDirs.isWindows) "explorer.exe" else if (AppDirs.isMac) "open" else "xdg-open"
+    ProcessBuilder(command, file.absolutePath).start()
 }
 
 fun openUrl(url: String) {
@@ -105,6 +103,6 @@ fun openUrl(url: String) {
             Desktop.getDesktop().browse(URI(url)); return
         }
     }
-    if (!System.getProperty("os.name").lowercase().contains("windows")) ProcessBuilder("xdg-open", url).start()
+    if (!AppDirs.isWindows) ProcessBuilder(if (AppDirs.isMac) "open" else "xdg-open", url).start()
     else ProcessBuilder("rundll32", "url.dll,FileProtocolHandler", url).start()
 }

@@ -228,4 +228,76 @@ class MediaEngineTest {
     @Test fun h264Mp4() = playVideo("video.mp4")
     @Test fun vp9WebM() = playVideo("video.webm")
     @Test fun matroska() = playVideo("video.mkv")
+
+    /** The box drawn around in the picture's subtitle: left, top, right, bottom as fractions, and how much of it is red. */
+    private class Drawn(val left: Float, val top: Float, val right: Float, val bottom: Float, val filled: Float)
+
+    private fun drawn(s: PlaybackState): Drawn? {
+        val p = s.subtitle.singleOrNull() ?: return null
+        val px = p.image!!.toPixelMap()
+        var x0 = px.width; var y0 = px.height; var x1 = -1; var y1 = -1; var n = 0
+        for (y in 0 until px.height) for (x in 0 until px.width) if (px[x, y].let { it.alpha > 0.9f && it.red > 0.9f && it.blue < 0.1f }) {
+            x0 = minOf(x0, x); x1 = maxOf(x1, x); y0 = minOf(y0, y); y1 = maxOf(y1, y); n++
+        }
+        if (x1 < 0) return null
+        fun fx(x: Int) = p.left + p.width * x / px.width
+        fun fy(y: Int) = p.top + p.height * y / px.height
+        return Drawn(fx(x0), fy(y0), fx(x1 + 1), fy(y1 + 1), n.toFloat() / ((x1 - x0 + 1) * (y1 - y0 + 1)))
+    }
+
+    private fun styled(name: String, block: (MediaEngine) -> Unit) {
+        assumeTrue("samples not generated", File(dir, name).exists())
+        assumeTrue("no libass", io.github.chibisueru.telegramdrive.desktop.media.AssSubtitles.create()?.also { it.close() } != null)
+        val e = MediaEngine(url(name), withVideo = true)
+        try { e.setVolume(0f); block(e) } finally { e.close() }
+    }
+
+    /** Styled subtitles come in the video's own font, at their place, and move. */
+    @Test fun styledSubtitlesUseTheVideosFont() = styled("styled.mkv") { e ->
+        // Not playing: the first frame's subtitle has to show all the same.
+        val first = waitFor(e) { it.styledSubtitles && it.subtitle.isNotEmpty() }
+        val d = assertNotNull(drawn(first), "subtitle on the first frame; error ${first.error}")
+        assertTrue(d.filled > 0.97f, "every letter is a solid block in the video's font, filled ${d.filled}")
+        assertEquals(100f / 640, d.left, 0.01f)
+        assertTrue(d.top in 0.13f..0.2f, "top ${d.top}")
+        // Drawn at the size it has on screen, at the same place.
+        e.setDisplaySize(1920, 1080)
+        val big = waitFor(e) { s -> s.subtitle.firstOrNull()?.let { it.image!!.width < it.width * 1921 && it.image!!.width > it.width * 1919 } == true }
+        val bd = assertNotNull(drawn(big))
+        assertEquals(d.left, bd.left, 0.01f); assertEquals(d.right, bd.right, 0.01f)
+        // Moving: seek while paused, then play.
+        e.seek(2_600)
+        val a = assertNotNull(drawn(waitFor(e) { s -> drawn(s)?.let { it.top > 0.5f } == true }), "after seeking")
+        e.play()
+        val b = assertNotNull(drawn(waitFor(e) { s -> drawn(s)?.let { it.left > a.left + 0.2f } == true }))
+        assertTrue(b.left > a.left + 0.2f, "moved from ${a.left} to ${b.left}")
+        assertTrue(waitFor(e) { it.positionMs > 4_700 && it.subtitle.isEmpty() }.subtitle.isEmpty(), "gone after its time")
+        // Back to what was already read once, then off and on again.
+        e.seek(500)
+        assertNotNull(drawn(waitFor(e) { s -> drawn(s)?.let { it.top < 0.3f } == true }), "after seeking back")
+        val track = e.state.value.subtitleTrack
+        e.selectSubtitleTrack(NO_SUBTITLES)
+        Thread.sleep(400)
+        assertTrue(e.state.value.subtitle.isEmpty(), "off")
+        e.seek(300); e.selectSubtitleTrack(track)
+        assertNotNull(drawn(waitFor(e) { drawn(it) != null }), "on again")
+    }
+
+    /** Without the font something else is used, until it's added (a font file next to the video). */
+    @Test fun styledSubtitlesUseAddedFonts() = styled("styled-nofont.mkv") { e ->
+        val d = assertNotNull(drawn(waitFor(e) { drawn(it) != null }))
+        assertTrue(d.filled < 0.8f, "ordinary letters, filled ${d.filled}")
+        e.addFont("blocks.ttf", javaClass.getResourceAsStream("/blocks.ttf")!!.readBytes())
+        val f = drawn(waitFor(e) { s -> (drawn(s)?.filled ?: 0f) > 0.97f })
+        assertTrue((f?.filled ?: 0f) > 0.97f, "in the added font, filled ${f?.filled}")
+    }
+
+    /** A styled subtitle file loaded next to the video. */
+    @Test fun styledSubtitleFile() = styled("video.mp4") { e ->
+        e.addFont("blocks.ttf", javaClass.getResourceAsStream("/blocks.ttf")!!.readBytes())
+        waitFor(e) { it.frame != null }
+        e.addSubtitleFile(File(dir, "styled.ass").absolutePath, "styled.ass")
+        val d = assertNotNull(drawn(waitFor(e) { drawn(it) != null }))
+        assertTrue(d.filled > 0.97f, "filled ${d.filled}")
+    }
 }

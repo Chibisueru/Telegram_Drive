@@ -1,6 +1,6 @@
 # Telegram Drive
 
-A cloud-drive app for **Android, Linux and Windows** (Material 3, Jetpack Compose / Compose
+A cloud-drive app for **Android, Linux, Windows and macOS** (Material 3, Jetpack Compose / Compose
 for Desktop) that stores your files in a private channel in your own Telegram account, so
 storage costs nothing. Phones and computers signed in to the same account share one drive.
 
@@ -11,7 +11,8 @@ storage costs nothing. Phones and computers signed in to the same account share 
   Anything else can be opened in another app or shared.
 - **Audio tracks and subtitles**: pick the audio track or subtitles of videos that have several,
   or a subtitle file (.srt, .vtt, .ass) from the same folder; one named like the video turns on
-  by itself. During playback a tap hides the title bar, controls and system bars.
+  by itself. Styled subtitles (ASS/SSA) show as made: in the video's own fonts, with their colors,
+  places and animation. Fonts (.ttf, .otf) in the video's folder are used too. During playback a tap hides the title bar, controls and system bars.
 - **Up to 2 GB per file** (4 GB with Telegram Premium). Each file is one Telegram message.
 - **Works on all your phones**: sign in on another phone and your drive and folders come back.
 - **Background transfers**: uploads and downloads run one after another in a queue that keeps
@@ -33,12 +34,12 @@ storage costs nothing. Phones and computers signed in to the same account share 
 - Material You dynamic color, light/dark theme, edge-to-edge, predictive back.
 - Requires **Android 16 (API 36) or newer**.
 
-### Desktop app (Linux and Windows)
+### Desktop app (Linux, Windows and macOS)
 
 The same drive on your computer, with the same folders, favorites and trash:
 
 - **Downloads**: `.deb` (Debian, Ubuntu, Mint…), `.rpm` (Fedora, openSUSE…),
-  `.pkg.tar.zst` (Arch, Manjaro…), a `.flatpak` (any distribution) and for Windows an `.msi` or `.exe` installer, on the
+  `.pkg.tar.zst` (Arch, Manjaro…), a `.flatpak` (any distribution) for Windows an `.msi` installer and for macOS a `.dmg`, on the
   [releases page](https://github.com/Chibisueru/Telegram_Drive/releases). Java is bundled;
   nothing else to install. 64-bit only. On Linux it needs glibc 2.34+ and OpenSSL 3
   (Ubuntu 22.04+, Debian 12+, Fedora 35+, current Arch).
@@ -52,20 +53,25 @@ The same drive on your computer, with the same folders, favorites and trash:
   AAC/M4A, WAV, ALAC…). They stream straight from Telegram, so they start at once and you can
   seek anywhere; when the download can't keep up, playback pauses to buffer instead of
   dropping the picture. **Audio tracks and subtitles** (the video's own, a subtitle file from the
-  same folder or from your computer) are in the player's menu; portrait phone videos show
+  same folder or from your computer) are in the player's menu, styled ones (ASS/SSA) in their own fonts; portrait phone videos show
   upright. Images (mouse-wheel zoom), PDFs and text files open in the app too; **←/→**
   steps through the folder, **Space** plays/pauses, double-click a video for fullscreen.
 - **Music player**: cover art and tags, queue of the folder's music, shuffle, repeat, volume,
   and a mini player at the bottom of the window that keeps playing while you browse.
+- **Keeps working when closed**: closing the window leaves the app in the tray, so uploads,
+  downloads and music go on. Click the tray icon or start the app again to bring it back; quit
+  from the tray menu, *Settings* or with **Ctrl+Q**. Can be turned off in Settings.
 - Downloads go to your Downloads folder (changeable in Settings).
-- **Colors follow your desktop**: light/dark mode and the accent color (GNOME, KDE, Windows,
+- **Colors follow your desktop**: light/dark mode and the accent color (GNOME, KDE, Windows, macOS,
   or an accent set in GTK 4's gtk.css by matugen/pywal), or the whole wallpaper palette of
   iNiR / illogical-impulse.
 - Installing on Arch from the package file: `sudo pacman -U telegram-drive-*.pkg.tar.zst`.
   On Debian/Ubuntu: `sudo apt install ./telegram-drive_*.deb`. On Fedora:
   `sudo dnf install ./telegram-drive-*.rpm`. Flatpak: `flatpak install --user telegram-drive.flatpak` (it signs
   in separately from a natively installed copy).
-- Windows: the installers aren't code-signed, so SmartScreen warns on first run
+- macOS 11 or newer, Apple Silicon or Intel: open the `.dmg` and drag the app to Applications. It isn't
+  notarized by Apple, so the first start is blocked: *System Settings → Privacy & Security → Open Anyway*.
+- Windows: the installer isn't code-signed, so SmartScreen warns on first run
   (*More info → Run anyway*).
 
 ## Setup (once)
@@ -96,13 +102,14 @@ Desktop app (`desktop/`):
 ```bash
 ./gradlew :desktop:run                          # run it
 ./gradlew :desktop:createDistributable          # app image (Linux packages are built from it)
-packaging/linux/build-packages.sh desktop/build/compose/binaries/main/app/TelegramDrive 1.1.2 dist
-./gradlew :desktop:packageMsi                   # or packageExe, on Windows
+packaging/linux/build-packages.sh desktop/build/compose/binaries/main/app/TelegramDrive 1.1.4 dist
+./gradlew :desktop:packageMsi                   # on Windows; packageDmg on a Mac
 ./gradlew -PdesktopOnly=true :desktop:test      # without configuring the Android app
+packaging/libass/build.sh                       # libass, for styled subtitles (see the script; plain text without it)
 desktop/make-media-samples.sh                   # test files for the player tests (needs ffmpeg)
 ```
 
-Packages can only be built for the OS you're on (Windows installers on Windows). Gradle
+Packages can only be built for the OS you're on (Windows installers on Windows, macOS ones on a Mac). Gradle
 downloads a Temurin JDK 21 for the bundled runtime. The GitHub Actions workflow
 `.github/workflows/desktop.yml` builds all of them. The `.deb`/`.rpm` (needs `dpkg-deb` and
 `rpmbuild`) and `packaging/arch/PKGBUILD` repackage the Linux app image, with the menu entry and

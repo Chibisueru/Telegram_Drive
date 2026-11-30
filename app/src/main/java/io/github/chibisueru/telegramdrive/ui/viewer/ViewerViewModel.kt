@@ -7,8 +7,18 @@ import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.extractor.DefaultExtractorsFactory
+import io.github.peerless2012.ass.media.AssHandler
+import io.github.peerless2012.ass.media.AssHandlerConfig
+import io.github.peerless2012.ass.media.kt.withAssMkvSupport
+import io.github.peerless2012.ass.media.kt.withAssSupport
+import io.github.peerless2012.ass.media.parser.AssSubtitleParserFactory
+import io.github.peerless2012.ass.media.type.AssRenderType
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import io.github.chibisueru.telegramdrive.AppContainer
 import io.github.chibisueru.telegramdrive.data.db.FileEntity
 import io.github.chibisueru.telegramdrive.player.TelegramDataSource
@@ -51,6 +61,12 @@ private fun subtitleMimeType(name: String): String? = when (name.substringAfterL
 }
 
 private const val MAX_SIDE_SUBTITLES = 8
+private const val MAX_FOLDER_FONTS = 30
+private const val MAX_FONT_BYTES = 30_000_000L
+private val FONT_EXTENSIONS = setOf("ttf", "otf", "ttc", "otc")
+
+/** Whether the bundled libass loads on this phone; without it subtitles get the player's basic styling. */
+private val libassRuns: Boolean by lazy { runCatching { io.github.peerless2012.ass.Ass().release() }.isSuccess }
 
 class ViewerViewModel(private val c: AppContainer, private val fileId: String) : ViewModel() {
     val file: StateFlow<FileEntity?> = c.dao.fileFlow(fileId).stateIn(viewModelScope, SharingStarted.Eagerly, null)
@@ -64,6 +80,7 @@ class ViewerViewModel(private val c: AppContainer, private val fileId: String) :
 
     /** Subtitle files in the opened file's folder (kept up to date by [gallery]). */
     @Volatile private var subtitleFiles: List<FileEntity> = emptyList()
+    @Volatile private var fontFiles: List<FileEntity> = emptyList()
 
     /**
      * The files you can step through from the opened one, from its folder in that folder's sort
@@ -79,6 +96,7 @@ class ViewerViewModel(private val c: AppContainer, private val fileId: String) :
             else combine(c.dao.filesIn(opened.folderId), c.settings.flow) { files, s ->
                 // Subtitle files in the folder go along with its videos (see showVideo).
                 subtitleFiles = files.filter { isSubtitleFile(it.name) }
+                fontFiles = files.filter { it.name.substringAfterLast('.', "").lowercase() in FONT_EXTENSIONS }
                 val group = groupOf(opened)
                 sortFiles(files.filter { groupOf(it) == group }, s.sortFor(folderSortKey(opened.folderId)))
             }
@@ -118,28 +136,59 @@ class ViewerViewModel(private val c: AppContainer, private val fileId: String) :
     val events = _events.receiveAsFlow()
 
     /**
-     * One video player, moved to whichever video page is on screen. Kept here (not in the
-     * composable) so playback survives rotation and fullscreen toggles.
+     * The player of the video page on screen. Kept here (not in the composable) so playback
+     * survives rotation and fullscreen toggles. Each video gets a new one: the subtitle renderer
+     * holds that video's fonts and styles, and only gives them back when it's released.
      */
     private var _player: ExoPlayer? = null
+    /** Draws the video's styled (ASS/SSA) subtitles; null if libass doesn't run on this phone. */
+    var assHandler: AssHandler? = null
+        private set
+    private var fontJob: Job? = null
     private var streamingRemoteId: String? = null
 
     @OptIn(UnstableApi::class)
-    private fun videoPlayer(): ExoPlayer = _player ?: ExoPlayer.Builder(c.context)
-        .setMediaSourceFactory(DefaultMediaSourceFactory(c.mediaDataSourceFactory))
-        .setAudioAttributes(
+    private fun newPlayer(): ExoPlayer {
+        releasePlayer()
+        val ass = if (libassRuns) AssHandler(AssRenderType.OVERLAY_OPEN_GL, AssHandlerConfig(maxRenderPixels = 2560 * 1440)) else null
+        val builder = ExoPlayer.Builder(c.context)
+        if (ass == null) {
+            builder.setMediaSourceFactory(DefaultMediaSourceFactory(c.mediaDataSourceFactory))
+        } else {
+            val parsers = AssSubtitleParserFactory(ass)
+            builder.setMediaSourceFactory(
+                DefaultMediaSourceFactory(c.mediaDataSourceFactory, DefaultExtractorsFactory().withAssMkvSupport(parsers, ass))
+                    .setSubtitleParserFactory(parsers) // subtitle files next to the video
+            )
+            builder.setRenderersFactory(DefaultRenderersFactory(c.context).withAssSupport(ass))
+        }
+        return builder.setAudioAttributes(
             androidx.media3.common.AudioAttributes.Builder()
                 .setUsage(androidx.media3.common.C.USAGE_MEDIA)
                 .setContentType(androidx.media3.common.C.AUDIO_CONTENT_TYPE_MOVIE).build(),
             /* handleAudioFocus = */ true, // pauses the music player while a video plays
         )
         .build()
-        .also { _player = it }
+        .also {
+            ass?.init(it)
+            assHandler = ass
+            _player = it
+        }
+    }
+
+    private fun releasePlayer() {
+        fontJob?.cancel()
+        _player?.release()
+        _player = null
+        assHandler?.release()
+        assHandler = null
+    }
 
     /** Loads [entity] into the video player (if it isn't already) and starts it. */
     fun showVideo(entity: FileEntity): ExoPlayer {
-        val p = videoPlayer()
-        if (p.currentMediaItem?.mediaId != entity.id) {
+        val current = _player?.takeIf { it.currentMediaItem?.mediaId == entity.id }
+        val p = current ?: newPlayer()
+        if (current == null) {
             // Stop fetching the video we swiped away from.
             streamingRemoteId?.takeIf { it != entity.remoteId }?.let { old -> c.scope.launch { c.files.cancelDownload(old) } }
             streamingRemoteId = entity.remoteId
@@ -149,12 +198,28 @@ class ViewerViewModel(private val c: AppContainer, private val fileId: String) :
                     .build()
             )
             p.prepare()
+            assHandler?.let { addFolderFonts(it) }
         }
         p.playWhenReady = true
         return p
     }
 
-    fun pauseVideo() { _player?.pause() }
+    /** Pauses [fileId]'s video, unless another one has taken over already. */
+    fun pauseVideo(fileId: String) { _player?.takeIf { it.currentMediaItem?.mediaId == fileId }?.pause() }
+
+    /** Fonts in the video's folder, for styled subtitles whose video doesn't bring them. */
+    @OptIn(UnstableApi::class)
+    private fun addFolderFonts(ass: AssHandler) {
+        val fonts = fontFiles.filter { it.size < MAX_FONT_BYTES }.take(MAX_FOLDER_FONTS)
+        if (fonts.isEmpty()) return
+        fontJob = viewModelScope.launch(Dispatchers.IO) {
+            for (f in fonts) {
+                val local = runCatching { c.files.download(f.remoteId, priority = 8, messageId = f.messageId) }.getOrNull() ?: continue
+                ensureActive()
+                runCatching { ass.addFont(f.name, local.readBytes()) }
+            }
+        }
+    }
 
     /**
      * Subtitle files from the video's folder, offered as extra subtitle tracks. One named like
@@ -206,8 +271,7 @@ class ViewerViewModel(private val c: AppContainer, private val fileId: String) :
     }
 
     override fun onCleared() {
-        _player?.release()
-        _player = null
+        releasePlayer()
         // Stop downloading what the user no longer looks at (finished files stay cached).
         streamingRemoteId?.let { id -> c.scope.launch { c.files.cancelDownload(id) } }
         val remoteId = file.value?.remoteId

@@ -3,6 +3,7 @@ package io.github.chibisueru.telegramdrive.desktop.media
 import io.github.chibisueru.telegramdrive.desktop.data.DriveFile
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.collectLatest
@@ -29,8 +30,12 @@ data class MusicState(
  * The built-in music player: a queue (a folder's music) played one track after another, which
  * keeps going while you browse. The mini player and the full player screen both show [state].
  */
-class Music(private val scope: CoroutineScope, private val stream: StreamServer) {
-    private val _state = MutableStateFlow(MusicState())
+class Music(
+    private val scope: CoroutineScope, private val stream: StreamServer,
+    volume: Float = 1f, private val saveVolume: (Float) -> Unit = {},
+) {
+    private val _state = MutableStateFlow(MusicState(volume = volume.coerceIn(0f, 1f)))
+    private var volumeSave: Job? = null
     val state: StateFlow<MusicState> = _state
     private var engine: MediaEngine? = null
     private var follow: Job? = null
@@ -106,6 +111,9 @@ class Music(private val scope: CoroutineScope, private val stream: StreamServer)
     fun setVolume(v: Float) {
         _state.update { it.copy(volume = v) }
         engine?.setVolume(v)
+        // Saved once the slider rests, not for every step of a drag.
+        volumeSave?.cancel()
+        volumeSave = scope.launch { delay(300); saveVolume(v) }
     }
 
     /** Pauses the music (e.g. while a video plays). */

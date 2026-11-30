@@ -21,6 +21,8 @@ import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.PowerSettingsNew
+import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Switch
@@ -120,6 +122,25 @@ fun SettingsScreen(c: AppContainer, onSignedOut: () -> Unit, onMessage: (String)
             Item(Icons.Filled.CleaningServices, "Clear cache", "Deletes thumbnails and files opened on this computer. Nothing is deleted from Telegram.") {
                 run("Cache cleared") { c.files.clearCache(); java.io.File(AppDirs.cache, "open").deleteRecursively() }
             }
+
+            Section("Background")
+            Row(
+                Modifier.fillMaxWidth().clickable { c.settings.update { it.copy(keepRunning = !it.keepRunning) } }
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(Icons.Filled.PushPin, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                Column(Modifier.weight(1f).padding(start = 16.dp)) {
+                    Text("Keep running when the window is closed", style = MaterialTheme.typography.bodyLarge)
+                    Text(
+                        "Uploads, downloads and music go on. Open the app again from its tray icon or the app menu.",
+                        style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Switch(s.keepRunning, { on -> c.settings.update { it.copy(keepRunning = on) } })
+            }
+            val quit = LocalQuit.current
+            Item(Icons.Filled.PowerSettingsNew, "Quit Telegram Drive", if (AppDirs.isMac) "⌘Q" else "Ctrl+Q") { quit() }
 
             Section("Sync")
             val syncText = when (val st = sync) {

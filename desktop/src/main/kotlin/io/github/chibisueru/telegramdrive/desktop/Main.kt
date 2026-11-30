@@ -49,9 +49,22 @@ import androidx.compose.ui.graphics.toComposeImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.window.Notification
+import androidx.compose.ui.window.Tray
 import androidx.compose.ui.window.Window
+import androidx.compose.ui.window.WindowDecoration
+import androidx.compose.ui.window.WindowPlacement
+import androidx.compose.ui.window.isTraySupported
+import androidx.compose.ui.window.rememberTrayState
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
+import io.github.chibisueru.telegramdrive.desktop.background.LinuxTray
+import io.github.chibisueru.telegramdrive.desktop.background.SingleInstance
 import io.github.chibisueru.telegramdrive.desktop.data.DriveFile
 import io.github.chibisueru.telegramdrive.desktop.ui.BrowserScreen
 import io.github.chibisueru.telegramdrive.desktop.ui.BrowserState
@@ -65,6 +78,7 @@ import io.github.chibisueru.telegramdrive.desktop.ui.UiMessage
 import io.github.chibisueru.telegramdrive.desktop.ui.Viewer
 import io.github.chibisueru.telegramdrive.desktop.ui.upload
 import java.awt.Dimension
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
 import java.awt.datatransfer.DataFlavor
 import java.awt.dnd.DnDConstants
@@ -83,31 +97,109 @@ enum class Tab(val label: String, val selectedIcon: ImageVector, val icon: Image
     SETTINGS("Settings", Icons.Filled.Settings, Icons.Outlined.Settings),
 }
 
+@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class) // WindowDecoration
 fun main(args: Array<String>) {
     // `TelegramDrive --selftest-media <file or URL>`: checks the built-in player decodes it (muted).
     if (args.firstOrNull() == "--selftest-media") return mediaSelfTest(args.drop(1))
+    // `TelegramDrive --selftest-telegram`: checks Telegram's native library loads.
+    if (args.firstOrNull() == "--selftest-telegram") {
+        dev.g000sha256.tdl.TdlClient.create()
+        println("OK   TDLib")
+        kotlin.system.exitProcess(0)
+    }
     AppDirs.ensure()
+    // Asked to come (back) on screen: by the tray icon, or by the app being started again.
+    val show = Channel<Unit>(Channel.CONFLATED)
+    val quit = Channel<Unit>(Channel.CONFLATED)
+    if (!SingleInstance.acquire { show.trySend(Unit) }) return
     setLinuxWindowClass("telegram-drive")
     val c = AppContainer()
     io.github.chibisueru.telegramdrive.desktop.ui.SystemLookWatcher.start(c.scope)
-    val icon = AppContainer::class.java.getResourceAsStream("/icon.png")?.use {
-        BitmapPainter(org.jetbrains.skia.Image.makeFromEncoded(it.readBytes()).toComposeImageBitmap())
+    val iconBytes = AppContainer::class.java.getResourceAsStream("/icon.png")?.use { it.readBytes() }
+    val icon = iconBytes?.let { BitmapPainter(org.jetbrains.skia.Image.makeFromEncoded(it).toComposeImageBitmap()) }
+    val linuxTray = if (AppDirs.isWindows || AppDirs.isMac) null else LinuxTray(
+        iconBytes?.let { javax.imageio.ImageIO.read(it.inputStream()) },
+        onOpen = { show.trySend(Unit) }, onQuit = { quit.trySend(Unit) },
+    ).also { it.start() }
+    if (AppDirs.isMac) runCatching {
+        // The Quit menu item and Cmd+Q ask about running transfers first; clicking the Dock icon
+        // brings back a closed window.
+        val desktop = java.awt.Desktop.getDesktop()
+        desktop.setQuitHandler { _, response -> response.cancelQuit(); quit.trySend(Unit) }
+        desktop.addAppEventListener(java.awt.desktop.AppReopenedListener { show.trySend(Unit) })
     }
 
     application {
         val settings by c.settings.flow.collectAsState()
         var askQuit by remember { mutableStateOf(false) }
         val windowState = rememberWindowState(size = DpSize(1180.dp, 780.dp))
+        var visible by remember { mutableStateOf(true) }
+        var awtWindow by remember { mutableStateOf<java.awt.Window?>(null) }
+        var explained by remember { mutableStateOf(false) }
+        val linuxTrayShown = linuxTray?.shown?.collectAsState()?.value
+        // The X11 or Windows tray, where that's what there is.
+        val awtTray = isTraySupported && (linuxTray == null || linuxTrayShown == false)
+        val trayState = rememberTrayState()
+
+        fun showWindow() {
+            visible = true
+            windowState.isMinimized = false
+            awtWindow?.run { toFront(); requestFocus() }
+        }
+        fun requestQuit() {
+            if (c.transfers.activeCount > 0) { showWindow(); askQuit = true } else exitApplication()
+        }
+        fun close() {
+            if (!c.settings.current.keepRunning) return requestQuit()
+            c.video?.pause()
+            if (windowState.placement == WindowPlacement.Fullscreen) windowState.placement = WindowPlacement.Floating
+            val inTray = awtTray || linuxTrayShown == true
+            // Without a tray icon, stay in the taskbar where the desktop has one to minimize to.
+            if (!inTray && canMinimize()) { windowState.isMinimized = true; return }
+            visible = false
+            if (!explained) {
+                explained = true
+                val text = if (inTray) "Transfers and music go on. Quit from the tray icon." else "Transfers and music go on. Start the app again to see it; quit with Ctrl+Q."
+                if (awtTray) trayState.sendNotification(Notification("Telegram Drive is still running", text))
+                else linuxTray?.notify("Telegram Drive is still running", text)
+            }
+        }
+        LaunchedEffect(Unit) { for (x in show) showWindow() }
+        LaunchedEffect(Unit) { for (x in quit) requestQuit() }
+        val running = c.transfers.list.collectAsState().value.count { it.active }
+        val status = when (running) { 0 -> ""; 1 -> "1 transfer in progress"; else -> "$running transfers in progress" }
+        LaunchedEffect(status) { linuxTray?.setStatus(status) }
+        if (awtTray && icon != null) Tray(
+            icon = icon,
+            state = trayState,
+            tooltip = if (status.isEmpty()) "Telegram Drive" else "Telegram Drive: $status",
+            onAction = { showWindow() },
+            menu = {
+                Item("Open Telegram Drive", onClick = { showWindow() })
+                Item(status.ifEmpty { "No transfers in progress" }, enabled = false, onClick = {})
+                Separator()
+                Item("Quit", onClick = { requestQuit() })
+            },
+        )
+
         Window(
-            onCloseRequest = { if (c.transfers.activeCount > 0) askQuit = true else exitApplication() },
+            onCloseRequest = { close() },
+            visible = visible,
+            onPreviewKeyEvent = { e ->
+                if (e.type == KeyEventType.KeyDown && e.isCtrlPressed && e.key == Key.Q) { requestQuit(); true } else false
+            },
             title = "Telegram Drive",
             icon = icon,
             state = windowState,
+            // Java waits for a decorated window to be put in a frame, which these desktops don't do: it
+            // ignored the size they gave it, or put its own back. (They draw no title bars here either.)
+            decoration = if (tilingDesktop) WindowDecoration.Undecorated(resizerThickness = 0.dp) else WindowDecoration.SystemDefault,
         ) {
             val browser = remember { BrowserState(c) }
             var dragging by remember { mutableStateOf(false) }
             DisposableEffect(window) {
                 window.minimumSize = Dimension(820, 560)
+                awtWindow = window
                 Pickers.owner = window
                 val focusListener = object : WindowAdapter() {
                     override fun windowGainedFocus(e: WindowEvent?) {
@@ -144,7 +236,8 @@ fun main(args: Array<String>) {
                     },
                 )
             }
-            androidx.compose.runtime.CompositionLocalProvider(io.github.chibisueru.telegramdrive.desktop.ui.LocalFullscreen provides fullscreenControl) {
+            androidx.compose.runtime.CompositionLocalProvider(io.github.chibisueru.telegramdrive.desktop.ui.LocalFullscreen provides fullscreenControl,
+                io.github.chibisueru.telegramdrive.desktop.ui.LocalQuit provides { requestQuit() }) {
             TgDriveTheme(settings.themeMode, settings.systemAccent) {
                 Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
                     App(c, browser)
@@ -239,13 +332,21 @@ private fun DropOverlay() {
     }
 }
 
+/** Tiling Wayland compositors and window managers: they size windows themselves and have nowhere to minimize one to. */
+private val tilingDesktop: Boolean by lazy {
+    !AppDirs.isWindows && !AppDirs.isMac && System.getenv("XDG_CURRENT_DESKTOP").orEmpty().lowercase().split(':')
+        .any { it in setOf("niri", "sway", "hyprland", "river", "dwl", "mango", "i3", "bspwm") }
+}
+
+private fun canMinimize() = !tilingDesktop && (AppDirs.isWindows || AppDirs.isMac || !System.getenv("XDG_CURRENT_DESKTOP").isNullOrBlank())
+
 /**
  * On Linux the dock matches windows to their .desktop file by WM_CLASS; Java's default is the
  * main class name, which would show a generic icon. All Linux packages install
  * telegram-drive.desktop with StartupWMClass=telegram-drive.
  */
 private fun setLinuxWindowClass(name: String) {
-    if (AppDirs.isWindows) return
+    if (AppDirs.isWindows || AppDirs.isMac) return
     runCatching {
         val toolkit = java.awt.Toolkit.getDefaultToolkit()
         val field = toolkit.javaClass.getDeclaredField("awtAppClassName")
@@ -264,9 +365,12 @@ private fun mediaSelfTest(targets: List<String>) {
         val deadline = System.currentTimeMillis() + 10_000
         while (System.currentTimeMillis() < deadline && engine.state.value.positionMs < 1_000 && engine.state.value.error == null) Thread.sleep(50)
         val s = engine.state.value
-        val ok = s.error == null && s.positionMs >= 1_000 && (!video || s.frame != null)
+        // Files called "styled…" have subtitles that need libass.
+        val styled = video && File(t).name.startsWith("styled")
+        val ok = s.error == null && s.positionMs >= 1_000 && (!video || s.frame != null) &&
+            (!styled || (s.styledSubtitles && s.subtitle.any { it.image != null }))
         if (!ok) failed = true
-        println("${if (ok) "OK  " else "FAIL"} $t duration=${s.durationMs}ms position=${s.positionMs}ms frame=${s.frame != null} title=${s.title} video=${s.videoWidth}x${s.videoHeight} error=${s.error}")
+        println("${if (ok) "OK  " else "FAIL"} $t duration=${s.durationMs}ms position=${s.positionMs}ms frame=${s.frame != null} title=${s.title} video=${s.videoWidth}x${s.videoHeight} styledSubtitles=${s.styledSubtitles} error=${s.error}")
         engine.close()
     }
     kotlin.system.exitProcess(if (failed) 1 else 0)

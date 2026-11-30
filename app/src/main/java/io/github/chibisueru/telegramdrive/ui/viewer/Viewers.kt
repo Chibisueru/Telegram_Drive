@@ -47,6 +47,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -65,6 +66,7 @@ import androidx.core.graphics.createBitmap
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.distinctUntilChangedBy
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -87,11 +89,17 @@ fun MediaPager(
     val start = remember { images.indexOfFirst { it.id == initialId }.coerceAtLeast(0) }
     val pagerState = rememberPagerState(initialPage = start) { images.size }
     var zoomed by remember { mutableStateOf(false) }
-    LaunchedEffect(pagerState, images) {
-        snapshotFlow { pagerState.currentPage }.collect { page ->
-            zoomed = false
-            images.getOrNull(page)?.let(onPageChanged)
-        }
+    val currentImages by rememberUpdatedState(images)
+    val pageChanged by rememberUpdatedState(onPageChanged)
+    LaunchedEffect(pagerState) {
+        // Only when another file comes on screen. The list itself changes more often: opening a
+        // file records when, which must not count as a page change (it would never settle).
+        snapshotFlow { currentImages.getOrNull(pagerState.currentPage) }
+            .distinctUntilChangedBy { it?.id }
+            .collect { file ->
+                zoomed = false
+                file?.let(pageChanged)
+            }
     }
     HorizontalPager(
         state = pagerState,

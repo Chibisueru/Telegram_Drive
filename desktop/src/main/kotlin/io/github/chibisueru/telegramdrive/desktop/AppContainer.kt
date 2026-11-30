@@ -23,7 +23,12 @@ class AppContainer {
     val transfers = Transfers(scope, drive, files, settings)
     /** Feeds the built-in players straight from Telegram. */
     val stream = io.github.chibisueru.telegramdrive.desktop.media.StreamServer(telegram, files)
-    val music = io.github.chibisueru.telegramdrive.desktop.media.Music(scope, stream)
+    val music = io.github.chibisueru.telegramdrive.desktop.media.Music(
+        scope, stream, settings.current.volume, saveVolume = { v -> settings.update { it.copy(volume = v) } },
+    )
+
+    /** The video on screen, if any: pauses when its window goes away. */
+    @Volatile var video: io.github.chibisueru.telegramdrive.desktop.media.MediaEngine? = null
 
     init {
         val s = settings.current

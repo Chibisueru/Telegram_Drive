@@ -24,6 +24,10 @@ data class AppSettings(
     /** Each folder's own sort order (key: folder ID, "root", or "special:…"). */
     val folderSorts: Map<String, SortMode> = emptyMap(),
     val downloadDir: String = "",
+    /** Closing the window leaves the app running (transfers, music) until Quit. */
+    val keepRunning: Boolean = true,
+    /** The players' volume, 0 to 1. */
+    val volume: Float = 1f,
     val indexMessageId: Long = 0,
     val lastSyncAt: Long = 0,
     /** When files were last opened on this computer (Recent). */
