@@ -102,7 +102,7 @@ Desktop app (`desktop/`):
 ```bash
 ./gradlew :desktop:run                          # run it
 ./gradlew :desktop:createDistributable          # app image (Linux packages are built from it)
-packaging/linux/build-packages.sh desktop/build/compose/binaries/main/app/TelegramDrive 1.1.4 dist
+packaging/linux/build-packages.sh desktop/build/compose/binaries/main/app/TelegramDrive 1.1.5 dist
 ./gradlew :desktop:packageMsi                   # on Windows; packageDmg on a Mac
 ./gradlew -PdesktopOnly=true :desktop:test      # without configuring the Android app
 packaging/libass/build.sh                       # libass, for styled subtitles (see the script; plain text without it)
