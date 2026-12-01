@@ -10,9 +10,13 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.stateIn
+import io.github.chibisueru.telegramdrive.shared.music.MusicData
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
@@ -61,12 +65,20 @@ class Drive(
     private val _index = MutableStateFlow(load())
     val index: StateFlow<DriveIndex> = _index
 
+    private val fileLock = Any()
+    /** What's in [indexFile]. Under [fileLock]. */
+    private var saved: DriveIndex? = _index.value
+    private val saves = Channel<Unit>(Channel.CONFLATED)
+
     private val syncMutex = Mutex()
     private val trigger = MutableSharedFlow<Unit>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
     private val _syncState = MutableStateFlow<SyncState>(SyncState.Idle)
     val syncState: StateFlow<SyncState> = _syncState
 
     init {
+        scope.launch(Dispatchers.IO) { for (x in saves) persist() }
+        // Quitting right after a change.
+        runCatching { Runtime.getRuntime().addShutdownHook(Thread { persist() }) }
         scope.launch { trigger.debounce(2_500).collect { runCatching { syncNow() } } }
         // React right away when another device posts a new index into the channel.
         scope.launch {
@@ -88,28 +100,29 @@ class Drive(
 
     private fun load(): DriveIndex = runCatching { json.decodeFromString<DriveIndex>(indexFile.readText()) }.getOrDefault(DriveIndex())
 
-    private fun persist(idx: DriveIndex) {
-        runCatching {
+    /** Saves the index as it is now. Takes a moment for a big drive: not for the window's thread. */
+    private fun persist() = synchronized(fileLock) {
+        val idx = _index.value
+        if (idx !== saved) runCatching {
             val tmp = File(indexFile.parentFile, "index.json.tmp")
             tmp.writeText(json.encodeToString(idx))
             if (!tmp.renameTo(indexFile)) { indexFile.delete(); tmp.renameTo(indexFile) }
+            saved = idx
         }
     }
 
     /** Applies a change locally and schedules posting it to Telegram. */
     @Synchronized
     private fun mutate(change: (DriveIndex) -> DriveIndex) {
-        val next = change(_index.value)
-        _index.value = next
-        persist(next)
+        _index.value = change(_index.value)
         pendingFile.createNewFile()
+        saves.trySend(Unit)
         trigger.tryEmit(Unit)
     }
 
-    @Synchronized
-    private fun replace(idx: DriveIndex) {
-        _index.value = idx
-        persist(idx)
+    private fun replace(change: (DriveIndex) -> DriveIndex) {
+        synchronized(this) { _index.value = change(_index.value) }
+        persist()
     }
 
     private val hasPending get() = pendingFile.exists()
@@ -231,6 +244,17 @@ class Drive(
         s.copy(recent = (s.recent + (id to System.currentTimeMillis())).entries.sortedByDescending { it.value }.take(60).associate { it.toPair() })
     }
 
+    // ---- Music library ----
+
+    val music: StateFlow<MusicData> = _index.map { it.music ?: MusicData() }.stateIn(scope, SharingStarted.Eagerly, _index.value.music ?: MusicData())
+
+    /** Without [sync] the change is only saved here for now. */
+    @Synchronized
+    fun changeMusic(sync: Boolean, change: (MusicData) -> MusicData) {
+        val apply = { idx: DriveIndex -> idx.copy(music = change(idx.music ?: MusicData())) }
+        if (sync) mutate(apply) else { _index.value = apply(_index.value); saves.trySend(Unit) }
+    }
+
     /** The folder plus every folder nested below it. */
     fun descendantsOf(rootId: String, all: List<Folder>): Set<String> {
         val children = all.groupBy { it.parentId }
@@ -253,7 +277,7 @@ class Drive(
         try {
             val remote = newerRemoteIndex(s.chatId, s.indexMessageId)
             remote?.let { (_, r) -> mergeRemote(r) }
-            val exported = json.encodeToString(index.value.copy(exportedAt = System.currentTimeMillis()))
+            val exported = json.encodeToString(exportable(index.value))
             val out = withContext(Dispatchers.IO) {
                 File(AppDirs.cache, "index").apply { mkdirs() }.resolve(DriveIndex.FILE_NAME).apply { writeText(exported) }
             }
@@ -261,7 +285,8 @@ class Drive(
             telegram.awaitReady().setChatDescription(s.chatId, DriveProvisioner.describe(indexMessageId = sent.messageId)).get()
             val superseded = listOfNotNull(s.indexMessageId.takeIf { it != 0L }, remote?.first).distinct()
             if (superseded.isNotEmpty()) files.deleteMessages(s.chatId, superseded)
-            withContext(Dispatchers.IO) { baseFile.writeText(exported) }
+            // The index first: were the base newer than it, the next merge would take the difference for deletions.
+            withContext(Dispatchers.IO) { persist(); baseFile.writeText(exported) }
             settings.update { it.copy(indexMessageId = sent.messageId, lastSyncAt = System.currentTimeMillis()) }
             _syncState.value = SyncState.Idle
         } catch (e: Exception) {
@@ -271,6 +296,10 @@ class Drive(
         }
     }
 
+    private fun exportable(idx: DriveIndex) = idx.copy(
+        exportedAt = System.currentTimeMillis(), music = (idx.music ?: MusicData()).pruned(idx.files.mapTo(HashSet()) { it.id }),
+    )
+
     /** Adopts another device's newer index, unless changes made here are still waiting to be posted. */
     suspend fun refreshIfChanged(): Boolean = syncMutex.withLock {
         val s = settings.current
@@ -278,10 +307,21 @@ class Drive(
         if (hasPending) { requestSync(); return@withLock false }
         val (messageId, remote) = runCatching { newerRemoteIndex(s.chatId, s.indexMessageId) }.getOrNull() ?: return@withLock false
         if (hasPending) return@withLock false
-        replace(remote.copy(purged = (index.value.purged + remote.purged).distinct().takeLast(MAX_PURGED)))
+        val ours = adopt(remote)
+        // An older version of the app posted it, and dropped the music library: put that back.
+        if (MusicData.lost(ours, remote.music)) { pendingFile.createNewFile(); requestSync() }
         saveBase(remote)
         settings.update { it.copy(indexMessageId = messageId, lastSyncAt = System.currentTimeMillis()) }
         true
+    }
+
+    private fun adopt(remote: DriveIndex): MusicData {
+        var music = MusicData()
+        replace { cur ->
+            music = MusicData.adopt(cur.music ?: MusicData(), remote.music)
+            remote.copy(purged = (cur.purged + remote.purged).distinct().takeLast(MAX_PURGED), music = music)
+        }
+        return music
     }
 
     /** Replaces the local index with the one saved in the channel. False if the channel has none yet. */
@@ -291,7 +331,7 @@ class Drive(
         val messageId = DriveProvisioner.latestIndexMessageId(client, s.chatId) ?: return@withLock false
         val remote = downloadIndex(s.chatId, messageId) ?: return@withLock false
         pendingFile.delete()
-        replace(remote)
+        replace { cur -> remote.copy(music = MusicData.adopt(cur.music ?: MusicData(), remote.music)) }
         saveBase(remote)
         settings.update { it.copy(indexMessageId = messageId, lastSyncAt = System.currentTimeMillis()) }
         true
@@ -301,7 +341,7 @@ class Drive(
     fun clearLocal() {
         pendingFile.delete()
         baseFile.delete()
-        replace(DriveIndex())
+        replace { DriveIndex() }
     }
 
     private suspend fun saveBase(idx: DriveIndex) = withContext(Dispatchers.IO) {
@@ -328,19 +368,20 @@ class Drive(
     }
 
     /** Folds another device's newer index into ours (see the class comment). */
-    @Synchronized
     private fun mergeRemote(remote: DriveIndex) {
-        val cur = _index.value
         val base = loadBase()
+        replace { cur -> merged(base, cur, remote) }
+    }
+
+    private fun merged(base: DriveIndex, cur: DriveIndex, remote: DriveIndex): DriveIndex {
         val purged = (cur.purged + remote.purged).toSet()
         val folders = merge3(base.folders.associateBy { it.id }, cur.folders.associateBy { it.id }, remote.folders.associateBy { it.id })
         val files = merge3(base.files.associateBy { it.id }, cur.files.associateBy { it.id }, remote.files.associateBy { it.id })
-        replace(
-            DriveIndex(
-                folders = folders.values.filter { it.id !in purged },
-                files = files.values.filter { it.id !in purged },
-                purged = purged.toList().takeLast(MAX_PURGED),
-            )
+        return DriveIndex(
+            folders = folders.values.filter { it.id !in purged },
+            files = files.values.filter { it.id !in purged },
+            purged = purged.toList().takeLast(MAX_PURGED),
+            music = MusicData.merge(base.music, cur.music ?: MusicData(), remote.music),
         )
     }
 

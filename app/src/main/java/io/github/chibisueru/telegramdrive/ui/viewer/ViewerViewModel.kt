@@ -111,11 +111,9 @@ class ViewerViewModel(private val c: AppContainer, private val fileId: String) :
 
     /** Starts the folder's music at the opened track, unless it's already the one playing. */
     fun playMusic(tracks: List<FileEntity>, startId: String) {
-        if (c.music.state.value.current?.fileId == startId) return
+        if (c.music.now.value.currentId == startId) return
         c.music.play(tracks.ifEmpty { listOfNotNull(file.value) }, startId)
     }
-
-    val music get() = c.music
 
     /** Gets any file (e.g. the image currently on screen) as a local file, then calls [onReady]. */
     fun withLocalFile(entity: FileEntity, onReady: (File) -> Unit) = viewModelScope.launch {

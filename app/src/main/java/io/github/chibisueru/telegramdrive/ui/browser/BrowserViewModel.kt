@@ -1,5 +1,6 @@
 package io.github.chibisueru.telegramdrive.ui.browser
 
+import kotlinx.coroutines.flow.distinctUntilChanged
 import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -103,6 +104,13 @@ class BrowserViewModel(private val c: AppContainer) : ViewModel() {
         .flatMapLatest { p -> source(p) }
         .stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
+    /** Each page's list, also while it isn't the one on screen (null: the open folder). */
+    val pages: Map<Special?, StateFlow<List<DriveItem>?>> = (listOf<Special?>(null) + Special.entries).associateWith { sp ->
+        combine(if (sp == null) currentFolderId else MutableStateFlow(null), c.settings.flow) { folder, s ->
+            Params(folder, sp, "", s.sortFor(if (sp != null) "special:${sp.name}" else folderSortKey(folder)))
+        }.distinctUntilChanged().flatMapLatest { source(it) }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+    }
+
     private fun source(p: Params): Flow<List<DriveItem>> = when {
         p.query.isNotEmpty() -> combine(c.dao.searchFolders(p.query), c.dao.searchFiles(p.query)) { fo, fi -> sort(fo, fi, p.sort) }
         p.special == Special.FAVORITES -> combine(c.dao.starredFolders(), c.dao.starredFiles()) { fo, fi -> sort(fo, fi, p.sort) }
@@ -128,14 +136,17 @@ class BrowserViewModel(private val c: AppContainer) : ViewModel() {
     }
 
     fun openSpecial(s: Special) {
+        // (The open folder stays, to come back to.)
         special.value = s
-        currentFolderId.value = null
         selection.value = emptySet()
         if (s == Special.TRASH) launchSafely { repo.purgeOldTrash() }
     }
 
+    /** Back from Favorites and such, to the folder that was open. */
+    fun showDrive() { special.value = null; selection.value = emptySet() }
+
     fun goUp() {
-        if (special.value != null) openFolder(null) else openFolder(path.value.lastOrNull()?.parentId)
+        if (special.value != null) showDrive() else openFolder(path.value.lastOrNull()?.parentId)
     }
 
     fun setSearchActive(active: Boolean) {

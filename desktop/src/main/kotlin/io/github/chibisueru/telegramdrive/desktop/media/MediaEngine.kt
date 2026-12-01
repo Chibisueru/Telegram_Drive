@@ -32,6 +32,7 @@ import org.bytedeco.javacpp.PointerPointer
 import org.jetbrains.skia.Bitmap
 import org.jetbrains.skia.ColorAlphaType
 import org.jetbrains.skia.ColorType
+import org.jetbrains.skia.IRect
 import org.jetbrains.skia.ImageInfo
 import java.util.Locale
 import javax.sound.sampled.AudioFormat
@@ -875,7 +876,7 @@ class MediaEngine(
                 b.close()
             }
         }
-        return Bitmap().apply { allocPixels(ImageInfo(w, h, ColorType.BGRA_8888, ColorAlphaType.OPAQUE)) }
+        return scaleTarget(w, h)
     }
 
     /** Under [lock]. */
@@ -1094,7 +1095,7 @@ class MediaEngine(
         try {
             if (avcodec_send_packet(ctx, st.attached_pic()) < 0 || avcodec_receive_frame(ctx, frame) < 0) return null
             val w = frame.width(); val h = frame.height()
-            val bmp = Bitmap().apply { allocPixels(ImageInfo(w, h, ColorType.BGRA_8888, ColorAlphaType.OPAQUE)) }
+            val bmp = scaleTarget(w, h)
             val pix = bmp.peekPixels() ?: return null
             val sws = sws_getContext(w, h, frame.format(), w, h, AV_PIX_FMT_BGRA, SWS_BILINEAR, null as SwsFilter?, null as SwsFilter?, null as DoublePointer?)
             val dst = PointerPointer<BytePointer>(4L).also { p -> for (i in 1L until 4) p.put(i, null as Pointer?) }
@@ -1227,6 +1228,24 @@ class MediaEngine(
 
     companion object {
         fun isFontFile(name: String) = name.substringAfterLast('.', "").lowercase() in setOf("ttf", "otf", "ttc", "otc")
+
+        /**
+         * Row length for a picture FFmpeg writes. Its fast conversions write whole blocks of
+         * pixels, beyond the end of a row: without room there, the last row (of a 600 pixel wide
+         * cover, say) damaged whatever came after the bitmap in memory, and the app crashed or
+         * froze some time later.
+         */
+        internal fun paddedRowBytes(w: Int) = (w * 4 + 63) / 64 * 64 + 128
+
+        /** With a spare row: Skia leaves out the padding after the last one. */
+        internal fun scaleTarget(w: Int, h: Int): Bitmap {
+            val bmp = Bitmap()
+            Bitmap().use { whole ->
+                check(whole.allocPixels(ImageInfo(w, h + 1, ColorType.BGRA_8888, ColorAlphaType.OPAQUE), paddedRowBytes(w))) { "no memory for the picture" }
+                check(whole.extractSubset(bmp, IRect.makeWH(w, h))) // (shares the memory, which lives as long as either does)
+            }
+            return bmp
+        }
 
         private const val SAMPLE_RATE = 48_000
         /** 16-bit stereo: 4 bytes per frame. 0.15 s of sound for music (volume changes are heard quickly), 0.25 s for video. */

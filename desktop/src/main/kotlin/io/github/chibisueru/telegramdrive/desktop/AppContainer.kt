@@ -24,8 +24,10 @@ class AppContainer {
     /** Feeds the built-in players straight from Telegram. */
     val stream = io.github.chibisueru.telegramdrive.desktop.media.StreamServer(telegram, files)
     val music = io.github.chibisueru.telegramdrive.desktop.media.Music(
-        scope, stream, settings.current.volume, saveVolume = { v -> settings.update { it.copy(volume = v) } },
+        scope, stream, settings.current.volume, saveVolume = { v -> settings.update { it.copy(volume = v) } }, fileFor = { id -> drive.file(id) },
     )
+    /** The music library. */
+    val musicCenter = io.github.chibisueru.telegramdrive.shared.music.MusicCenter(scope, io.github.chibisueru.telegramdrive.desktop.media.DesktopMusic(this))
 
     /** The video on screen, if any: pauses when its window goes away. */
     @Volatile var video: io.github.chibisueru.telegramdrive.desktop.media.MediaEngine? = null
@@ -33,6 +35,7 @@ class AppContainer {
     init {
         val s = settings.current
         if (s.isConfigured) telegram.resume(s.apiId, s.apiHash)
+        musicCenter.start()
         scope.launch {
             var purged = false
             // Pick up changes made on phones or other computers, every 30 seconds (new index posts trigger a refresh right away, see Drive).

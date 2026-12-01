@@ -26,6 +26,9 @@ interface DriveDao {
     @Query("SELECT * FROM folders WHERE deletedAt IS NULL")
     fun liveFoldersFlow(): Flow<List<FolderEntity>>
 
+    @Query("SELECT * FROM files WHERE deletedAt IS NULL")
+    fun liveFiles(): Flow<List<FileEntity>>
+
     @Query("SELECT * FROM folders WHERE starred = 1 AND deletedAt IS NULL")
     fun starredFolders(): Flow<List<FolderEntity>>
 

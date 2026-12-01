@@ -11,6 +11,7 @@ import io.github.chibisueru.telegramdrive.desktop.data.uniqueFile
 import io.github.chibisueru.telegramdrive.desktop.telegram.TgFiles
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
@@ -121,6 +122,8 @@ class Transfers(
         wake.trySend(Unit)
     }
 
+    /** Takes one failed or cancelled transfer off the list. */
+    fun removeErrored(id: Long) = _list.update { list -> list.filterNot { it.id == id && it.state.errored } }
     fun clearErrored() = _list.update { list -> list.filterNot { it.state.errored } }
     fun clearCompleted() = _list.update { list -> list.filterNot { it.state == TransferState.DONE } }
 
@@ -130,8 +133,9 @@ class Transfers(
         _list.update { list -> list.map { if (it.id == id) change(it) else it } }
 
     private suspend fun runOne(t: Transfer) {
-        set(t.id) { it.copy(state = TransferState.RUNNING, progress = 0f) }
-        val job = scope.launch {
+        // Not if it was cancelled just now.
+        set(t.id) { if (it.state == TransferState.QUEUED) it.copy(state = TransferState.RUNNING, progress = 0f) else it }
+        val job = scope.launch(start = CoroutineStart.LAZY) {
             try {
                 val savedTo = if (t.upload) doUpload(t) else doDownload(t)
                 set(t.id) { it.copy(state = TransferState.DONE, progress = 1f, savedTo = savedTo) }
@@ -143,6 +147,7 @@ class Transfers(
             }
         }
         current = t.id to job
+        if (_list.value.none { it.id == t.id && it.state == TransferState.RUNNING }) job.cancel() else job.start()
         job.join()
         current = null
     }

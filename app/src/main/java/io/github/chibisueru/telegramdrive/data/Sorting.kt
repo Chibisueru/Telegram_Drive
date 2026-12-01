@@ -2,12 +2,13 @@ package io.github.chibisueru.telegramdrive.data
 
 import io.github.chibisueru.telegramdrive.data.db.FileEntity
 import io.github.chibisueru.telegramdrive.data.db.FolderEntity
+import io.github.chibisueru.telegramdrive.shared.NaturalOrder
 import io.github.chibisueru.telegramdrive.util.extensionOf
 
 /** Key under which a folder's sort order is stored; null = the root ("My Drive"). */
 fun folderSortKey(folderId: String?) = folderId ?: "root"
 
-private val byName = compareBy<String, String>(String.CASE_INSENSITIVE_ORDER) { it }
+private val byName: Comparator<String> = NaturalOrder
 
 fun sortFolders(folders: List<FolderEntity>, mode: SortMode): List<FolderEntity> = when (mode) {
     SortMode.NEWEST -> folders.sortedByDescending { it.createdAt }

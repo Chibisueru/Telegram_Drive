@@ -58,6 +58,12 @@ class TransferManager(
     }
 
     /** Removes failed and cancelled entries (uploads also drop their private copies). */
+    /** Takes one failed or cancelled transfer off the list. */
+    suspend fun removeErrored(id: Long) {
+        val t = dao.get(id) ?: return
+        if (dao.removeErrored(id) > 0 && t.upload) runner.discardSource(t)
+    }
+
     suspend fun clearErrored() {
         dao.errored().forEach { if (it.upload) runner.discardSource(it) }
         dao.clearErrored()

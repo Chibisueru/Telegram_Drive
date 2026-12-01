@@ -40,6 +40,8 @@ data class AppSettings(
     val folderSorts: Map<String, SortMode> = emptyMap(),
     /** Uploads and downloads only run on Wi-Fi (or Ethernet). */
     val wifiOnly: Boolean = false,
+    /** Songs' titles, artists and covers may be read on mobile data too. */
+    val musicMobileData: Boolean = false,
     /** PBKDF2 hash of the app PIN; empty when no PIN is set. */
     val pinHash: String = "",
     val pinSalt: String = "",
@@ -74,6 +76,7 @@ class SettingsStore(private val context: Context) {
         val gridView = booleanPreferencesKey("grid_view") // legacy, read once
         val viewMode = stringPreferencesKey("view_mode")
         val wifiOnly = booleanPreferencesKey("wifi_only")
+        val musicMobileData = booleanPreferencesKey("music_mobile_data")
         val pinHash = stringPreferencesKey("pin_hash")
         val pinSalt = stringPreferencesKey("pin_salt")
         val biometricUnlock = booleanPreferencesKey("biometric_unlock")
@@ -105,6 +108,7 @@ class SettingsStore(private val context: Context) {
         viewMode = this[Keys.viewMode]?.let { runCatching { ViewMode.valueOf(it) }.getOrNull() }
             ?: if (this[Keys.gridView] == true) ViewMode.GRID else ViewMode.LIST,
         wifiOnly = this[Keys.wifiOnly] ?: false,
+        musicMobileData = this[Keys.musicMobileData] ?: false,
         pinHash = this[Keys.pinHash].orEmpty(),
         pinSalt = this[Keys.pinSalt].orEmpty(),
         biometricUnlock = this[Keys.biometricUnlock] ?: false,
@@ -149,6 +153,7 @@ class SettingsStore(private val context: Context) {
     suspend fun setThemeMode(v: Int) = context.dataStore.edit { it[Keys.themeMode] = v }
     suspend fun setViewMode(v: ViewMode) = context.dataStore.edit { it[Keys.viewMode] = v.name }
     suspend fun setWifiOnly(v: Boolean) = context.dataStore.edit { it[Keys.wifiOnly] = v }
+    suspend fun setMusicMobileData(v: Boolean) = context.dataStore.edit { it[Keys.musicMobileData] = v }
     suspend fun setBiometricUnlock(v: Boolean) = context.dataStore.edit { it[Keys.biometricUnlock] = v }
     suspend fun setLockTimeout(v: LockTimeout) = context.dataStore.edit { it[Keys.lockTimeout] = v.name }
     suspend fun setPin(hash: String, salt: String) = context.dataStore.edit {

@@ -66,14 +66,19 @@ class AppContainer(val context: Context) {
     val network = NetworkMonitor(context)
     val telegram = Telegram(context, scope)
     val files = TgFiles(telegram)
-    val indexSync = IndexSync(context, scope, dao, telegram, files, settings)
+    val musicStore = io.github.chibisueru.telegramdrive.data.MusicStore(java.io.File(context.filesDir, "music.json"))
+    val indexSync = IndexSync(context, scope, dao, telegram, files, settings, musicStore)
     val transferRunner = TransferRunner(context, dao, files, settings, indexSync)
     val transfers = TransferManager(context, scope, db.transfers(), transferRunner)
     val transferQueue = TransferQueue(scope, transfers, transferRunner, settings, network, TransferNotifications(context))
     val repository = DriveRepository(context, dao, files, settings, indexSync, transfers)
     val appLock = AppLock(scope, settings)
     /** The built-in music player (playback runs in MusicService). */
-    val music by lazy { io.github.chibisueru.telegramdrive.player.Music(context) }
+    val music by lazy { io.github.chibisueru.telegramdrive.player.Music(context) { musicStore.data.value.tags[it] } }
+    /** The music library; scans songs from when the app is first on screen. */
+    val musicCenter by lazy {
+        io.github.chibisueru.telegramdrive.shared.music.MusicCenter(scope, io.github.chibisueru.telegramdrive.player.AndroidMusic(this)).apply { start() }
+    }
     @Volatile private var currentChatId = 0L
 
     @get:OptIn(UnstableApi::class)

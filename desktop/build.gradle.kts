@@ -7,6 +7,8 @@ plugins {
     alias(libs.plugins.compose.multiplatform)
 }
 
+// The music library, shared with the Android app.
+kotlin { sourceSets["main"].kotlin.srcDir(rootProject.file("shared/src/main/kotlin")) }
 kotlin { compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17) } }
 java { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
 
@@ -42,7 +44,8 @@ val slimTdlJar = tasks.register<Jar>("slimTdlJar") {
 
 dependencies {
     implementation(compose.desktop.currentOs)
-    implementation(compose.material3)
+    // Newer than the plugin's own choice: it has the Material 3 Expressive components.
+    implementation("org.jetbrains.compose.material3:material3:1.12.0-alpha03")
     implementation(compose.materialIconsExtended)
     implementation(libs.kotlinx.coroutines.swing)
     implementation(libs.kotlinx.serialization.json)
@@ -78,6 +81,8 @@ compose.desktop {
         }.get().metadata.installationPath.asFile.absolutePath
         jvmArgs += listOf(
             "-Xmx1g",
+            // After a crash in native code writing the report can hang, leaving a dead window: give up on it soon.
+            "-XX:ErrorLogTimeout=10",
             "-Dtgdrive.version=${providers.gradleProperty("app.versionName").get()}",
             "--enable-native-access=ALL-UNNAMED",
             // Lets the app set its X11/XWayland window class, so the dock shows the right icon.

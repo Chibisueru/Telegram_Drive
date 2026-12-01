@@ -1,8 +1,13 @@
 package io.github.chibisueru.telegramdrive.desktop
 
+import io.github.chibisueru.telegramdrive.shared.ui.SettingsState
+import io.github.chibisueru.telegramdrive.shared.music.bottomSpace
+import io.github.chibisueru.telegramdrive.shared.music.PlayerStack
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -19,14 +24,14 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Download
-import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.Cloud
+import androidx.compose.material.icons.filled.LibraryMusic
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.outlined.CloudUpload
 import androidx.compose.material.icons.outlined.Download
-import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.Cloud
+import androidx.compose.material.icons.outlined.LibraryMusic
 import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material3.Badge
-import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationRail
@@ -35,6 +40,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -76,7 +82,12 @@ import io.github.chibisueru.telegramdrive.desktop.ui.TgDriveTheme
 import io.github.chibisueru.telegramdrive.desktop.ui.TransfersScreen
 import io.github.chibisueru.telegramdrive.desktop.ui.UiMessage
 import io.github.chibisueru.telegramdrive.desktop.ui.Viewer
+import io.github.chibisueru.telegramdrive.desktop.ui.desktopMusicUi
 import io.github.chibisueru.telegramdrive.desktop.ui.upload
+import io.github.chibisueru.telegramdrive.shared.music.LibraryScreen
+import io.github.chibisueru.telegramdrive.shared.music.LibraryState
+import io.github.chibisueru.telegramdrive.shared.music.LocalMusicUi
+import io.github.chibisueru.telegramdrive.shared.music.PlayerSheet
 import java.awt.Dimension
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
@@ -92,7 +103,9 @@ import java.awt.event.WindowEvent
 import java.io.File
 
 enum class Tab(val label: String, val selectedIcon: ImageVector, val icon: ImageVector) {
-    FILES("Files", Icons.Filled.Folder, Icons.Outlined.Folder),
+    FILES("Drive", Icons.Filled.Cloud, Icons.Outlined.Cloud),
+    MUSIC("Music", Icons.Filled.LibraryMusic, Icons.Outlined.LibraryMusic),
+    /** Opened from the Drive tab. */
     TRANSFERS("Transfers", Icons.Filled.Download, Icons.Outlined.Download),
     SETTINGS("Settings", Icons.Filled.Settings, Icons.Outlined.Settings),
 }
@@ -168,7 +181,8 @@ fun main(args: Array<String>) {
         LaunchedEffect(Unit) { for (x in quit) requestQuit() }
         val running = c.transfers.list.collectAsState().value.count { it.active }
         val status = when (running) { 0 -> ""; 1 -> "1 transfer in progress"; else -> "$running transfers in progress" }
-        LaunchedEffect(status) { linuxTray?.setStatus(status) }
+        // (Not on the window's thread: it talks to the desktop.)
+        LaunchedEffect(status) { kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { linuxTray?.setStatus(status) } }
         if (awtTray && icon != null) Tray(
             icon = icon,
             state = trayState,
@@ -186,7 +200,12 @@ fun main(args: Array<String>) {
             onCloseRequest = { close() },
             visible = visible,
             onPreviewKeyEvent = { e ->
-                if (e.type == KeyEventType.KeyDown && e.isCtrlPressed && e.key == Key.Q) { requestQuit(); true } else false
+                when {
+                    e.type != KeyEventType.KeyDown -> false
+                    e.isCtrlPressed && e.key == Key.Q -> { requestQuit(); true }
+                    e.key == Key.Escape -> io.github.chibisueru.telegramdrive.desktop.ui.EscapeStack.goBack()
+                    else -> false
+                }
             },
             title = "Telegram Drive",
             icon = icon,
@@ -264,22 +283,23 @@ internal fun App(c: AppContainer, browser: BrowserState) {
         return
     }
     var tab by remember { mutableStateOf(Tab.FILES) }
-    val transfers by c.transfers.list.collectAsState()
-    val active = transfers.count { it.active }
+    val library = remember { LibraryState() }
+    val settingsState = remember { SettingsState() }
+    val player = remember { PlayerSheet() }
 
-    Column(Modifier.fillMaxSize()) {
+    CompositionLocalProvider(LocalMusicUi provides desktopMusicUi) {
+    Box(Modifier.fillMaxSize()) {
+    Column(Modifier.fillMaxSize().padding(bottom = bottomSpace(c.musicCenter, dock = false))) {
     Box(Modifier.weight(1f).fillMaxWidth()) {
         Row(Modifier.fillMaxSize()) {
             NavigationRail(containerColor = MaterialTheme.colorScheme.surfaceContainer, modifier = Modifier.fillMaxHeight()) {
                 Spacer(Modifier.size(12.dp))
-                Tab.entries.forEach { t ->
+                Tab.entries.filter { it != Tab.TRANSFERS }.forEach { t ->
                     NavigationRailItem(
-                        selected = tab == t,
+                        selected = tab == t || (t == Tab.FILES && tab == Tab.TRANSFERS),
                         onClick = { tab = t },
                         icon = {
-                            BadgedBox(badge = { if (t == Tab.TRANSFERS && active > 0) Badge { Text("$active") } }) {
-                                Icon(if (tab == t) t.selectedIcon else t.icon, t.label)
-                            }
+                            Icon(if (tab == t) t.selectedIcon else t.icon, t.label)
                         },
                         label = { Text(t.label) },
                         modifier = Modifier.padding(vertical = 4.dp),
@@ -287,14 +307,17 @@ internal fun App(c: AppContainer, browser: BrowserState) {
                 }
             }
             VerticalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-            AnimatedContent(tab, transitionSpec = { fadeIn() togetherWith fadeOut() }, modifier = Modifier.weight(1f)) { current ->
+            AnimatedContent(tab, transitionSpec = { (fadeIn() + scaleIn(spring(0.7f, 400f), initialScale = 0.94f)) togetherWith fadeOut() }, modifier = Modifier.weight(1f)) { current ->
                 when (current) {
-                    Tab.FILES -> BrowserScreen(c, browser)
-                    Tab.TRANSFERS -> TransfersScreen(c)
+                    Tab.FILES -> BrowserScreen(c, browser, onTransfers = { tab = Tab.TRANSFERS })
+                    Tab.MUSIC -> LibraryScreen(c.musicCenter, library)
+                    Tab.TRANSFERS -> {
+                        desktopMusicUi.backHandler(true) { tab = Tab.FILES }
+                        TransfersScreen(c, onBack = { tab = Tab.FILES })
+                    }
                     Tab.SETTINGS -> SettingsScreen(
-                        c,
+                        c, settingsState,
                         onSignedOut = { tab = Tab.FILES; connected = false },
-                        onMessage = { browser.message = UiMessage(it); tab = Tab.FILES.takeIf { false } ?: tab },
                     )
                 }
             }
@@ -310,10 +333,9 @@ internal fun App(c: AppContainer, browser: BrowserState) {
             )
         }
     }
-    // Mini player while music plays; click it to open the full player.
-    io.github.chibisueru.telegramdrive.desktop.ui.MiniPlayer(c.music) {
-        val s = c.music.state.value
-        s.current?.let { browser.viewing = it to s.queue }
+    }
+    // Small player while music plays; click it or pull it up for the whole one.
+    PlayerStack(c.musicCenter, player)
     }
     }
 }

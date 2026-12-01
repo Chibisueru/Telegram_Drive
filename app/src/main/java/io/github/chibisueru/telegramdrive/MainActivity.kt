@@ -114,6 +114,7 @@ class MainActivity : FragmentActivity() {
         container.transfers.resumeIfPending()
         // Show the mini player again if music kept playing while the app was closed.
         container.music.attach()
+        container.musicCenter // starts scanning new songs
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -149,13 +150,14 @@ private fun AppNav(
 ) {
     val nav = rememberNavController()
     val music = LocalContext.current.container.music
+    val openPlayer = remember { MutableStateFlow(false) }
     val wantsMusic by openMusic.collectAsStateWithLifecycle()
     LaunchedEffect(wantsMusic) {
         if (!wantsMusic) return@LaunchedEffect
         openMusic.value = false
         music.attach()
-        val id = kotlinx.coroutines.withTimeoutOrNull(3_000) { music.state.first { it.current != null }.current?.fileId }
-        if (id != null && nav.currentDestination?.route != "setup") nav.navigate("viewer/$id") { launchSingleTop = true }
+        val id = kotlinx.coroutines.withTimeoutOrNull(3_000) { music.now.first { it.currentId != null }.currentId }
+        if (id != null && nav.currentDestination?.route != "setup") { nav.popBackStack("main", inclusive = false); openPlayer.value = true }
     }
     val start = remember { if (startConfigured) "main" else "setup" }
     val lost by sessionLost.collectAsStateWithLifecycle()
@@ -191,7 +193,7 @@ private fun AppNav(
                 requestedTab = requestedTab,
                 sharedFiles = sharedFiles,
                 onOpenFile = { nav.navigate("viewer/$it") },
-                onOpenMusic = { id -> nav.navigate("viewer/$id") { launchSingleTop = true } },
+                openPlayer = openPlayer,
                 onSignedOut = { nav.navigate("setup") { popUpTo(0) { inclusive = true } } },
             )
         }

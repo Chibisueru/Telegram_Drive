@@ -36,6 +36,7 @@ fun main(args: Array<String>) {
             d.addFile(DriveFile("f$i", null, name, io.github.chibisueru.telegramdrive.desktop.data.guessMimeType(name), size, now - i * 86_400_000L, 1L + i, "r$i", starred = i == 1))
         }
     }
+    if (args.getOrNull(1) == "music") { musicScreenshots(out); exitProcess(0) }
     val browser = BrowserState(c)
     fun shot(name: String, theme: Int, setup: () -> Unit = {}) {
         setup()
@@ -78,11 +79,25 @@ fun main(args: Array<String>) {
         shot("files-grid-dark", 2) { c.settings.update { it.copy(viewMode = ViewMode.GRID) } }
         c.settings.update { it.copy(viewMode = ViewMode.LIST) }
         shot("files-selected-light", 1) { browser.selection = setOf("f1", "f3") }
+        browser.selection = emptySet()
+        shot("files-folder-dark", 2) { browser.openFolder(c.drive.liveFolders().first { it.name == "Photos" }.id) }
+        shot("files-trash-light", 1) { browser.openSpecial(io.github.chibisueru.telegramdrive.desktop.ui.Special.FAVORITES) }
     } else {
         shot("setup-light", 1)
         shot("setup-dark", 2)
     }
     if (configured) {
+        for ((size, theme) in listOf((1280 to 800) to 1, (800 to 1600) to 2)) for (page in 0..4) {
+            val scene = ImageComposeScene(size.first, size.second, Density(if (size.first < 900) 2f else 1.25f)) {
+                TgDriveTheme(theme) { Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
+                    io.github.chibisueru.telegramdrive.desktop.ui.SettingsScreen(c, io.github.chibisueru.telegramdrive.shared.ui.SettingsState().also { it.page = page }) {}
+                } }
+            }
+            var t = 0L
+            repeat(30) { scene.render(t); t += 50_000_000L; Thread.sleep(5) }
+            File(out, "settings-${size.first}-$page.png").writeBytes(scene.render(t).encodeToData(EncodedImageFormat.PNG)!!.bytes)
+            scene.close()
+        }
         // TDLib's native library must load and answer, even though the session is fake.
         c.telegram.resume(1, "0".repeat(32))
         Thread.sleep(4000)

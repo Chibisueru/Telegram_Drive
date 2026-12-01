@@ -1,5 +1,9 @@
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
+
 package io.github.chibisueru.telegramdrive.desktop.ui
 
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.LoadingIndicator
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.VerticalScrollbar
 import androidx.compose.foundation.layout.Arrangement
@@ -14,7 +18,6 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollbarAdapter
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -77,7 +80,7 @@ fun PdfView(file: File) {
                 Surface(shadowElevation = 3.dp, color = Color.White, modifier = Modifier.widthIn(max = 1000.dp).fillMaxWidth().aspectRatio(ratio)) {
                     val img = page
                     if (img != null) Image(img, "Page ${index + 1}", Modifier.fillMaxSize())
-                    else Box(contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+                    else Box(contentAlignment = Alignment.Center) { LoadingIndicator(Modifier.size(64.dp)) }
                 }
             }
         }

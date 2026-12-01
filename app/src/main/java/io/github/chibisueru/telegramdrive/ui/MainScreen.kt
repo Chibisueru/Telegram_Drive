@@ -1,5 +1,16 @@
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
+
 package io.github.chibisueru.telegramdrive.ui
 
+import io.github.chibisueru.telegramdrive.shared.music.bottomSpace
+import io.github.chibisueru.telegramdrive.shared.music.PlayerStack
+import io.github.chibisueru.telegramdrive.shared.ui.DockItem
+import io.github.chibisueru.telegramdrive.shared.ui.FloatingDock
+import androidx.compose.runtime.CompositionLocalProvider
+import io.github.chibisueru.telegramdrive.shared.music.LocalBottomSpace
+import io.github.chibisueru.telegramdrive.shared.music.PlayerSheet
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.scaleIn
 import android.net.Uri
 import android.widget.Toast
 import androidx.compose.animation.AnimatedContent
@@ -7,23 +18,16 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Download
-import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.Cloud
+import androidx.compose.material.icons.filled.LibraryMusic
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.outlined.Download
-import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.Cloud
+import androidx.compose.material.icons.outlined.LibraryMusic
 import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material3.Badge
-import androidx.compose.material3.BadgedBox
-import androidx.compose.material3.Icon
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -44,7 +48,9 @@ import io.github.chibisueru.telegramdrive.ui.transfers.TransfersScreen
 import kotlinx.coroutines.flow.MutableStateFlow
 
 enum class Tab(val label: String, val selectedIcon: ImageVector, val icon: ImageVector) {
-    FILES("Files", Icons.Filled.Folder, Icons.Outlined.Folder),
+    FILES("Drive", Icons.Filled.Cloud, Icons.Outlined.Cloud),
+    MUSIC("Music", Icons.Filled.LibraryMusic, Icons.Outlined.LibraryMusic),
+    /** Opened from the Drive tab. */
     TRANSFERS("Transfers", Icons.Filled.Download, Icons.Outlined.Download),
     SETTINGS("Settings", Icons.Filled.Settings, Icons.Outlined.Settings),
 }
@@ -55,7 +61,7 @@ fun MainScreen(
     requestedTab: MutableStateFlow<Tab?>,
     sharedFiles: MutableStateFlow<List<Uri>>,
     onOpenFile: (String) -> Unit,
-    onOpenMusic: (String) -> Unit,
+    openPlayer: MutableStateFlow<Boolean>,
     onSignedOut: () -> Unit,
 ) {
     var tab by rememberSaveable { mutableStateOfTab(Tab.FILES) }
@@ -65,7 +71,9 @@ fun MainScreen(
     }
     val context = LocalContext.current
     val c = context.container
-    val activeTransfers by c.transfers.dao.activeCount().collectAsStateWithLifecycle(0)
+    val holder = androidx.lifecycle.viewmodel.compose.viewModel { LibraryHolder() }
+    val library = holder.state
+    androidx.activity.compose.BackHandler(tab == Tab.TRANSFERS) { tab = Tab.FILES }
     val shared by sharedFiles.collectAsStateWithLifecycle()
     val folders by c.dao.liveFoldersFlow().collectAsStateWithLifecycle(emptyList())
 
@@ -92,40 +100,36 @@ fun MainScreen(
         }
     }
 
-    Scaffold(
-        bottomBar = {
-            Column {
-            // Mini player while music plays; tap it to open the full player.
-            io.github.chibisueru.telegramdrive.ui.music.MiniPlayer(c.music) {
-                c.music.state.value.current?.fileId?.let(onOpenMusic)
-            }
-            NavigationBar {
-                Tab.entries.forEach { t ->
-                    NavigationBarItem(
-                        selected = tab == t,
-                        onClick = { tab = t },
-                        icon = {
-                            BadgedBox(badge = { if (t == Tab.TRANSFERS && activeTransfers > 0) Badge { Text("$activeTransfers") } }) {
-                                Icon(if (tab == t) t.selectedIcon else t.icon, null)
-                            }
-                        },
-                        label = { Text(t.label) },
-                    )
-                }
-            }
-            }
-        },
-    ) { padding ->
-        Box(Modifier.fillMaxSize().padding(bottom = padding.calculateBottomPadding())) {
-            AnimatedContent(tab, transitionSpec = { fadeIn() togetherWith fadeOut() }, label = "tab") { current ->
-                when (current) {
-                    Tab.FILES -> BrowserScreen(onOpenFile = onOpenFile)
-                    Tab.TRANSFERS -> TransfersScreen()
-                    Tab.SETTINGS -> SettingsScreen(onSignedOut = onSignedOut)
-                }
+    val player = androidx.compose.runtime.remember { PlayerSheet() }
+    val wantsPlayer by openPlayer.collectAsStateWithLifecycle()
+    LaunchedEffect(wantsPlayer) { if (wantsPlayer) { openPlayer.value = false; player.open() } }
+    io.github.chibisueru.telegramdrive.ui.music.WithMusicUi {
+    // The dock and the small player float: what's on the pages goes on behind them.
+    CompositionLocalProvider(LocalBottomSpace provides bottomSpace(c.musicCenter, dock = true)) {
+    Box(Modifier.fillMaxSize()) {
+        AnimatedContent(tab, transitionSpec = { (fadeIn() + scaleIn(spring(0.7f, 400f), initialScale = 0.94f)) togetherWith fadeOut() }, label = "tab") { current ->
+            when (current) {
+                Tab.FILES -> BrowserScreen(onOpenFile = onOpenFile, onTransfers = { tab = Tab.TRANSFERS })
+                Tab.MUSIC -> io.github.chibisueru.telegramdrive.ui.music.MusicTab(library)
+                Tab.TRANSFERS -> TransfersScreen(onBack = { tab = Tab.FILES })
+                Tab.SETTINGS -> SettingsScreen(holder.settings, onSignedOut = onSignedOut)
             }
         }
+        PlayerStack(c.musicCenter, player) { topCorner, modifier ->
+            FloatingDock(Tab.entries.filter { it != Tab.TRANSFERS }.map { t ->
+                val on = tab == t || (t == Tab.FILES && tab == Tab.TRANSFERS)
+                DockItem(t.label, if (on) t.selectedIcon else t.icon, on) { tab = t }
+            }, topCorner, modifier)
+        }
     }
+    }
+    }
+}
+
+/** Keeps your place in the music library and the settings. */
+class LibraryHolder : androidx.lifecycle.ViewModel() {
+    val state = io.github.chibisueru.telegramdrive.shared.music.LibraryState()
+    val settings = io.github.chibisueru.telegramdrive.shared.ui.SettingsState()
 }
 
 private fun mutableStateOfTab(initial: Tab) = androidx.compose.runtime.mutableStateOf(initial)

@@ -3,6 +3,7 @@ import java.util.Properties
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
+    alias(libs.plugins.kotlin.serialization)
     alias(libs.plugins.ksp)
 }
 
@@ -63,6 +64,9 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
+    // The music library, shared with the desktop app.
+    sourceSets["main"].kotlin.directories.add(rootProject.file("shared/src/main/kotlin").path)
+
     buildFeatures {
         compose = true
     }
@@ -102,4 +106,7 @@ dependencies {
     implementation(libs.coil.compose)
     implementation(libs.coil.gif)
     implementation(libs.tdl.coroutines)
+    implementation(libs.kotlinx.serialization.json)
+    // Material You color math: the player's colors come from the cover.
+    implementation("com.materialkolor:material-color-utilities:5.0.1")
 }

@@ -1,7 +1,8 @@
 package io.github.chibisueru.telegramdrive.desktop.ui
 
+import io.github.chibisueru.telegramdrive.shared.ui.schemeFrom
+import io.github.chibisueru.telegramdrive.shared.ui.ExpressiveTheme
 import androidx.compose.foundation.isSystemInDarkTheme
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.material3.ColorScheme
@@ -9,8 +10,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
-import com.materialkolor.hct.Hct
-import com.materialkolor.scheme.SchemeTonalSpot
 import androidx.compose.ui.graphics.Color
 
 // Same palette as the Android app (seed #1F5FBF).
@@ -65,7 +64,7 @@ fun TgDriveTheme(themeMode: Int, systemAccent: Boolean = true, content: @Composa
     val scheme = remember(accent, palette, dark) {
         palette?.let { schemeFromPalette(it, dark) } ?: accent?.let { schemeFrom(it, dark) } ?: if (dark) DarkColors else LightColors
     }
-    MaterialTheme(colorScheme = scheme, content = content)
+    ExpressiveTheme(scheme, content)
 }
 
 /**
@@ -95,32 +94,5 @@ fun schemeFromPalette(p: Map<String, Int>, dark: Boolean): ColorScheme {
         surfaceContainer = c("surface_container", base.surfaceContainer), surfaceContainerHigh = c("surface_container_high", base.surfaceContainerHigh),
         surfaceContainerHighest = c("surface_container_highest", base.surfaceContainerHighest), surfaceContainerLow = c("surface_container_low", base.surfaceContainerLow),
         surfaceContainerLowest = c("surface_container_lowest", base.surfaceContainerLowest),
-    )
-}
-
-/** A full Material 3 color scheme generated from one seed color (the "tonal spot" style Android uses). */
-fun schemeFrom(seed: Int, dark: Boolean): ColorScheme {
-    val s = SchemeTonalSpot(Hct.fromInt(seed), dark, 0.0)
-    fun c(argb: Int) = Color(argb)
-    return (if (dark) darkColorScheme() else lightColorScheme()).copy(
-        primary = c(s.primary), onPrimary = c(s.onPrimary),
-        primaryContainer = c(s.primaryContainer), onPrimaryContainer = c(s.onPrimaryContainer),
-        inversePrimary = c(s.inversePrimary),
-        secondary = c(s.secondary), onSecondary = c(s.onSecondary),
-        secondaryContainer = c(s.secondaryContainer), onSecondaryContainer = c(s.onSecondaryContainer),
-        tertiary = c(s.tertiary), onTertiary = c(s.onTertiary),
-        tertiaryContainer = c(s.tertiaryContainer), onTertiaryContainer = c(s.onTertiaryContainer),
-        background = c(s.background), onBackground = c(s.onBackground),
-        surface = c(s.surface), onSurface = c(s.onSurface),
-        surfaceVariant = c(s.surfaceVariant), onSurfaceVariant = c(s.onSurfaceVariant),
-        surfaceTint = c(s.surfaceTint),
-        inverseSurface = c(s.inverseSurface), inverseOnSurface = c(s.inverseOnSurface),
-        error = c(s.error), onError = c(s.onError),
-        errorContainer = c(s.errorContainer), onErrorContainer = c(s.onErrorContainer),
-        outline = c(s.outline), outlineVariant = c(s.outlineVariant), scrim = c(s.scrim),
-        surfaceBright = c(s.surfaceBright), surfaceDim = c(s.surfaceDim),
-        surfaceContainer = c(s.surfaceContainer), surfaceContainerHigh = c(s.surfaceContainerHigh),
-        surfaceContainerHighest = c(s.surfaceContainerHighest), surfaceContainerLow = c(s.surfaceContainerLow),
-        surfaceContainerLowest = c(s.surfaceContainerLowest),
     )
 }

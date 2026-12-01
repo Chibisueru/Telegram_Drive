@@ -1,5 +1,7 @@
 package io.github.chibisueru.telegramdrive.desktop.data
 
+import io.github.chibisueru.telegramdrive.shared.NaturalOrder
+import io.github.chibisueru.telegramdrive.shared.music.MusicData
 import kotlinx.serialization.Serializable
 
 /**
@@ -14,6 +16,8 @@ data class DriveIndex(
     val files: List<DriveFile> = emptyList(),
     /** IDs deleted for good, so merging another device's index can't bring them back. */
     val purged: List<String> = emptyList(),
+    /** The music library; null when written by a version without it. */
+    val music: MusicData? = null,
 ) {
     companion object {
         const val FORMAT_VERSION = 2
@@ -60,14 +64,14 @@ fun folderSortKey(folderId: String?) = folderId ?: "root"
 fun sortFolders(list: List<Folder>, mode: SortMode): List<Folder> = when (mode) {
     SortMode.NEWEST -> list.sortedByDescending { it.createdAt }
     SortMode.OLDEST -> list.sortedBy { it.createdAt }
-    else -> list.sortedBy { it.name.lowercase() }
+    else -> list.sortedWith(compareBy(NaturalOrder) { it.name })
 }
 
 fun sortFiles(list: List<DriveFile>, mode: SortMode): List<DriveFile> = when (mode) {
-    SortMode.NAME -> list.sortedBy { it.name.lowercase() }
+    SortMode.NAME -> list.sortedWith(compareBy(NaturalOrder) { it.name })
     SortMode.NEWEST -> list.sortedByDescending { it.createdAt }
     SortMode.OLDEST -> list.sortedBy { it.createdAt }
     SortMode.LARGEST -> list.sortedByDescending { it.size }
     SortMode.SMALLEST -> list.sortedBy { it.size }
-    SortMode.TYPE -> list.sortedWith(compareBy({ extensionOf(it.name) }, { it.name.lowercase() }))
+    SortMode.TYPE -> list.sortedWith(compareBy<DriveFile> { extensionOf(it.name) }.thenBy(NaturalOrder) { it.name })
 }

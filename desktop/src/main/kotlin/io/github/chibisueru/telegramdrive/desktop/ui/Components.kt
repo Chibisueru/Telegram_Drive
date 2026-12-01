@@ -1,3 +1,5 @@
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
+
 package io.github.chibisueru.telegramdrive.desktop.ui
 
 import androidx.compose.foundation.background
@@ -223,7 +225,7 @@ fun FolderPickerDialog(
 fun EmptyState(icon: ImageVector, title: String, subtitle: String) {
     Box(Modifier.fillMaxWidth().padding(48.dp), contentAlignment = Alignment.Center) {
         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Icon(icon, null, Modifier.size(64.dp), tint = MaterialTheme.colorScheme.outline)
+            io.github.chibisueru.telegramdrive.shared.ui.ShapedIcon(icon, androidx.compose.material3.MaterialShapes.Cookie9Sided, 112.dp, MaterialTheme.colorScheme.secondaryContainer, MaterialTheme.colorScheme.onSecondaryContainer)
             Text(title, style = MaterialTheme.typography.titleMedium)
             Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }

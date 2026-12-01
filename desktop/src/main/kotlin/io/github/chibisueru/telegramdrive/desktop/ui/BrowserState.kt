@@ -62,8 +62,9 @@ class BrowserState(private val c: AppContainer) {
 
     fun sortOf(s: AppSettings): SortMode = s.sortFor(sortKey)
 
-    fun items(idx: DriveIndex, s: AppSettings): List<DriveItem> {
-        val sort = sortOf(s)
+    /** What [special] (by default the page on screen) lists. */
+    fun items(idx: DriveIndex, s: AppSettings, special: Special? = this.special): List<DriveItem> {
+        val sort = s.sortFor(if (searching) "special:SEARCH" else if (special != null) "special:${special.name}" else folderSortKey(folderId))
         val liveFolders = idx.folders.filter { it.deletedAt == null }
         val liveFiles = idx.files.filter { it.deletedAt == null }
         fun sorted(fo: List<Folder>, fi: List<DriveFile>) =
@@ -99,14 +100,18 @@ class BrowserState(private val c: AppContainer) {
     }
 
     fun openSpecial(s: Special) {
-        special = s; folderId = null; query = ""; selection = emptySet(); anchor = null
+        // (The open folder stays, to come back to.)
+        special = s; query = ""; selection = emptySet(); anchor = null
         if (s == Special.TRASH) c.scope.launch { runCatching { c.drive.purgeOldTrash() } }
     }
+
+    /** Back from Favorites and such, to the folder that was open. */
+    fun showDrive() { special = null; query = ""; selection = emptySet(); anchor = null }
 
     fun goUp(idx: DriveIndex) {
         when {
             searching -> query = ""
-            special != null -> openFolder(null)
+            special != null -> showDrive()
             else -> openFolder(path(idx).lastOrNull()?.parentId)
         }
     }

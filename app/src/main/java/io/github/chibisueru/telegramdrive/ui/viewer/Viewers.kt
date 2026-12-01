@@ -1,5 +1,9 @@
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
+
 package io.github.chibisueru.telegramdrive.ui.viewer
 
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.LoadingIndicator
 import android.graphics.Bitmap
 import android.graphics.pdf.PdfRenderer
 import android.os.ParcelFileDescriptor
@@ -272,7 +276,7 @@ fun PdfViewer(file: File) {
                 Surface(shadowElevation = 2.dp, modifier = Modifier.fillMaxWidth()) {
                     val b = bitmap
                     if (b == null) {
-                        Box(Modifier.fillMaxWidth().height(480.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+                        Box(Modifier.fillMaxWidth().height(480.dp), contentAlignment = Alignment.Center) { LoadingIndicator(Modifier.size(64.dp)) }
                     } else {
                         Image(
                             b.asImageBitmap(), "Page ${index + 1}",
@@ -292,7 +296,7 @@ fun TextViewer(file: File) {
     }
     val t = text
     if (t == null) {
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { LoadingIndicator(Modifier.size(64.dp)) }
         return
     }
     SelectionContainer {

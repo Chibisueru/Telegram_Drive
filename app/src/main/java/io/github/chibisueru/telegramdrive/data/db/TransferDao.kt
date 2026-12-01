@@ -58,6 +58,10 @@ interface TransferDao {
     @Query("DELETE FROM transfers WHERE state IN ('failed', 'cancelled')")
     suspend fun clearErrored()
 
+    /** Only one that isn't running or waiting. */
+    @Query("DELETE FROM transfers WHERE id = :id AND state IN ('failed', 'cancelled')")
+    suspend fun removeErrored(id: Long): Int
+
     @Query("DELETE FROM transfers WHERE state = 'done'")
     suspend fun clearCompleted()
 }

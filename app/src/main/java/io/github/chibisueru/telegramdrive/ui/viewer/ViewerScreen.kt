@@ -1,5 +1,8 @@
+@file:kotlin.OptIn(androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
+
 package io.github.chibisueru.telegramdrive.ui.viewer
 
+import androidx.compose.material3.LoadingIndicator
 import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.Context
@@ -34,7 +37,6 @@ import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
@@ -65,15 +67,11 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.FileProvider
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
-import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.media3.common.util.UnstableApi
-import androidx.media3.ui.PlayerView
 import io.github.chibisueru.telegramdrive.container
 import io.github.chibisueru.telegramdrive.data.db.FileEntity
 import io.github.chibisueru.telegramdrive.ui.appViewModel
@@ -101,7 +99,7 @@ fun ViewerScreen(fileId: String, onBack: () -> Unit) {
     LaunchedEffect(Unit) { vm.events.collect { snackbar.showSnackbar(it) } }
 
     val entity = file ?: run {
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { LoadingIndicator(Modifier.size(64.dp)) }
         return
     }
     val kind = kindOf(entity.mimeType, entity.name)
@@ -111,7 +109,7 @@ fun ViewerScreen(fileId: String, onBack: () -> Unit) {
     if (kind == FileKind.AUDIO) {
         val tracks = gallery
         LaunchedEffect(tracks != null) { tracks?.let { vm.playMusic(it, fileId) } }
-        io.github.chibisueru.telegramdrive.ui.music.MusicPlayerScreen(vm.music, onBack)
+        io.github.chibisueru.telegramdrive.ui.music.FullPlayer(onBack)
         return
     }
 
@@ -171,7 +169,7 @@ fun ViewerScreen(fileId: String, onBack: () -> Unit) {
                 FileKind.VIDEO, FileKind.IMAGE -> {
                     val list = gallery
                     if (list == null) {
-                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { LoadingIndicator(Modifier.size(64.dp)) }
                     } else {
                         MediaPager(
                             images = list.ifEmpty { listOf(entity) },

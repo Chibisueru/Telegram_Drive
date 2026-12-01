@@ -9,6 +9,7 @@ import io.github.chibisueru.telegramdrive.telegram.DriveProvisioner
 import io.github.chibisueru.telegramdrive.telegram.Telegram
 import io.github.chibisueru.telegramdrive.telegram.TgFiles
 import io.github.chibisueru.telegramdrive.telegram.get
+import io.github.chibisueru.telegramdrive.shared.music.MusicData
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
@@ -59,6 +60,7 @@ class IndexSync(
     private val telegram: Telegram,
     private val files: TgFiles,
     private val settings: SettingsStore,
+    private val music: MusicStore,
 ) {
     companion object {
         const val INDEX_FILE_NAME = "tgdrive_index.json"
@@ -124,6 +126,7 @@ class IndexSync(
         dirty.set(false)
         purgedFile.delete()
         baseFile.delete()
+        music.update { MusicData() }
     }
 
     /** The index another device posted, if the channel points somewhere newer than our last post. */
@@ -211,6 +214,7 @@ class IndexSync(
     private suspend fun export(): JSONObject = JSONObject()
         .put("version", FORMAT_VERSION)
         .put("purged", JSONArray(withContext(Dispatchers.IO) { loadPurged() }.toList()))
+        .put("music", music.toJson(music.data.value.pruned(dao.allFiles().mapTo(HashSet()) { it.id })))
         .put("exportedAt", System.currentTimeMillis())
         .put("folders", JSONArray().apply {
             dao.allFolders().forEach { f ->
@@ -235,7 +239,11 @@ class IndexSync(
 
     private suspend fun import(json: JSONObject) {
         val (folders, fileRows) = parse(json)
+        val theirs = music.parse(json)
+        music.update { MusicData.adopt(it, theirs) }
         dao.replaceAll(folders, fileRows)
+        // An older version of the app posted it, and dropped the music library: put that back.
+        if (MusicData.lost(music.data.value, theirs)) requestSync()
         withContext(Dispatchers.IO) {
             savePurged(loadPurged() + json.purgedIds())
             baseFile.writeText(json.toString())
@@ -245,9 +253,11 @@ class IndexSync(
     /** Folds another device's newer index into ours (see the class comment). */
     private suspend fun merge(json: JSONObject) {
         val (remoteFolders, remoteFiles) = parse(json)
-        val base = withContext(Dispatchers.IO) {
+        val baseJson = withContext(Dispatchers.IO) {
             runCatching { if (baseFile.exists()) JSONObject(baseFile.readText()) else null }.getOrNull()
-        }?.let { parse(it) } ?: (emptyList<FolderEntity>() to emptyList())
+        }
+        music.update { MusicData.merge(baseJson?.let(music::parse), it, music.parse(json)) }
+        val base = baseJson?.let { parse(it) } ?: (emptyList<FolderEntity>() to emptyList())
         val localFiles = dao.allFiles()
         val purged = withContext(Dispatchers.IO) { loadPurged() } + json.purgedIds()
         // lastOpenedAt is this phone's own history, not part of the shared index.

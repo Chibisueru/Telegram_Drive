@@ -17,11 +17,15 @@ storage costs nothing. Phones and computers signed in to the same account share 
 - **Works on all your phones**: sign in on another phone and your drive and folders come back.
 - **Background transfers**: uploads and downloads run one after another in a queue that keeps
   going with the screen off. The notification shows two bars: files done and the current file.
-  The **Transfers** tab lists everything, with cancel and retry. Optional **Wi-Fi only** mode.
+  **Transfers** (the ⇅ button at the top of Drive) lists everything, with cancel and retry. Optional **Wi-Fi only** mode.
 - **App lock**: optional PIN, with fingerprint/face unlock. The PIN always works as a fallback.
 - **Upload a whole folder**: *New → Upload a folder* recreates the folder and all its subfolders.
-- **Music player**: tap a music file for a full player with cover art and tags, the folder's
-  music as a queue, shuffle and repeat. It keeps playing in the background with lock-screen and
+- **Music library** (the Music tab): songs, albums, artists, playlists, folders and liked songs
+  from the drive folders you choose (subfolders included), with search, sorting and shuffle.
+  Titles, artists and covers are read from the songs once, by default on Wi-Fi only; playlists
+  and what's been read are shared between your devices.
+- **Music player**: cover art and tags, queue, shuffle, repeat and likes. Pull the small player up
+  for the whole one, and pull that up for what plays next; swipe between the library's pages. It keeps playing in the background with lock-screen and
   notification controls, and a mini player sits above the tabs.
 - **Photos and videos swipe together**: swipe from a photo to a video and on, in the folder's order.
 - **Share to the app**: "Share → Telegram Drive" from any app uploads files into a folder you pick.
@@ -56,8 +60,8 @@ The same drive on your computer, with the same folders, favorites and trash:
   same folder or from your computer) are in the player's menu, styled ones (ASS/SSA) in their own fonts; portrait phone videos show
   upright. Images (mouse-wheel zoom), PDFs and text files open in the app too; **←/→**
   steps through the folder, **Space** plays/pauses, double-click a video for fullscreen.
-- **Music player**: cover art and tags, queue of the folder's music, shuffle, repeat, volume,
-  and a mini player at the bottom of the window that keeps playing while you browse.
+- **Music library and player**: the same Music tab as on Android, with playlists, likes, queue,
+  shuffle and repeat, and a mini player at the bottom of the window that keeps playing while you browse.
 - **Keeps working when closed**: closing the window leaves the app in the tray, so uploads,
   downloads and music go on. Click the tray icon or start the app again to bring it back; quit
   from the tray menu, *Settings* or with **Ctrl+Q**. Can be turned off in Settings.
@@ -102,7 +106,7 @@ Desktop app (`desktop/`):
 ```bash
 ./gradlew :desktop:run                          # run it
 ./gradlew :desktop:createDistributable          # app image (Linux packages are built from it)
-packaging/linux/build-packages.sh desktop/build/compose/binaries/main/app/TelegramDrive 1.1.5 dist
+packaging/linux/build-packages.sh desktop/build/compose/binaries/main/app/TelegramDrive 2.0.0 dist
 ./gradlew :desktop:packageMsi                   # on Windows; packageDmg on a Mac
 ./gradlew -PdesktopOnly=true :desktop:test      # without configuring the Android app
 packaging/libass/build.sh                       # libass, for styled subtitles (see the script; plain text without it)

@@ -1,9 +1,15 @@
 package io.github.chibisueru.telegramdrive.ui.settings
 
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.DarkMode
+import androidx.compose.foundation.layout.windowInsetsPadding
+import io.github.chibisueru.telegramdrive.shared.ui.Choice
+import io.github.chibisueru.telegramdrive.shared.ui.SettingsState
+import io.github.chibisueru.telegramdrive.shared.ui.SettingRow
+import io.github.chibisueru.telegramdrive.shared.ui.SettingGroup
+import io.github.chibisueru.telegramdrive.shared.ui.SettingPage
+import io.github.chibisueru.telegramdrive.shared.ui.SettingsPages
+import io.github.chibisueru.telegramdrive.shared.music.PlayerColorsChoice
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.only
@@ -28,12 +34,12 @@ import io.github.chibisueru.telegramdrive.security.findFragmentActivity
 import io.github.chibisueru.telegramdrive.security.promptBiometric
 import io.github.chibisueru.telegramdrive.ui.security.ConfirmPinDialog
 import io.github.chibisueru.telegramdrive.ui.security.NewPinDialog
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.LibraryMusic
+import androidx.compose.material.icons.filled.Sync
+import androidx.compose.material.icons.filled.SignalCellularAlt
+import io.github.chibisueru.telegramdrive.shared.music.MusicFoldersDialog
+import io.github.chibisueru.telegramdrive.shared.music.ScanState
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.CleaningServices
 import androidx.compose.material.icons.filled.CloudDownload
@@ -42,24 +48,11 @@ import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.LargeTopAppBar
-import androidx.compose.material3.ListItem
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
-import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -67,8 +60,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.input.nestedscroll.nestedScroll
-import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
@@ -100,6 +91,13 @@ class SettingsViewModel(private val c: AppContainer) : ViewModel() {
     fun setDynamicColor(v: Boolean) = viewModelScope.launch { c.settings.setDynamicColor(v) }
     fun setThemeMode(v: Int) = viewModelScope.launch { c.settings.setThemeMode(v) }
     fun setWifiOnly(v: Boolean) = viewModelScope.launch { c.settings.setWifiOnly(v) }
+    val music get() = c.musicCenter
+    fun setMusicMobileData(v: Boolean) = viewModelScope.launch { c.settings.setMusicMobileData(v) }
+    /** The Scan button; says why when there's nothing to do. */
+    fun scanMusic() {
+        music.scanNow()
+        music.message.value?.let { showMessage(it.text); music.message.value = null }
+    }
     fun setLockTimeout(v: LockTimeout) = viewModelScope.launch { c.settings.setLockTimeout(v) }
     fun setBiometric(v: Boolean) = viewModelScope.launch { c.settings.setBiometricUnlock(v) }
     fun setPin(pin: String) = run("PIN saved. The app now locks when you leave it.") { c.appLock.setPin(pin) }
@@ -143,6 +141,7 @@ class SettingsViewModel(private val c: AppContainer) : ViewModel() {
     /** Saves the index first so nothing is lost, then signs out of Telegram on this phone. */
     fun signOut(onDone: () -> Unit) = run(null) {
         c.indexSync.syncNow()
+        c.music.stop()
         c.transfers.cancelAll()
         c.transfers.clearFinished()
         c.appLock.removePin()
@@ -172,7 +171,7 @@ class SettingsViewModel(private val c: AppContainer) : ViewModel() {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SettingsScreen(onSignedOut: () -> Unit) {
+fun SettingsScreen(state: SettingsState, onSignedOut: () -> Unit) {
     val vm = appViewModel { c, _ -> SettingsViewModel(c) }
     val s by vm.settings.collectAsStateWithLifecycle()
     val total by vm.totalSize.collectAsStateWithLifecycle()
@@ -181,7 +180,10 @@ fun SettingsScreen(onSignedOut: () -> Unit) {
     val busy by vm.busy.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
     var confirm by remember { mutableStateOf<String?>(null) }
-    val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
+    var musicFolders by remember { mutableStateOf(false) }
+    if (musicFolders) MusicFoldersDialog(vm.music) { musicFolders = false }
+    val library by vm.music.library.collectAsStateWithLifecycle()
+    val scan by vm.music.scan.collectAsStateWithLifecycle()
 
     val context = LocalContext.current
     LaunchedEffect(Unit) { vm.events.collect { snackbar.showSnackbar(it) } }
@@ -209,185 +211,75 @@ fun SettingsScreen(onSignedOut: () -> Unit) {
         )
     }
 
-    Scaffold(
-        modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
-        snackbarHost = { SnackbarHost(snackbar) },
-        // The bottom navigation bar (in MainScreen) already handles the bottom inset.
-        contentWindowInsets = WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal),
-        topBar = {
-            LargeTopAppBar(
-                title = { Text("Settings") },
-                actions = { if (busy) CircularProgressIndicator(Modifier.padding(end = 16.dp).size(24.dp), strokeWidth = 2.dp) },
-                scrollBehavior = scrollBehavior,
-            )
-        },
-    ) { padding ->
-        Column(
-            Modifier
-                .fillMaxSize()
-                .padding(padding)
-                .verticalScroll(rememberScrollState()),
-        ) {
-            Section("Storage")
-            ListItem(
-                leadingContent = { Icon(Icons.Default.Storage, null) },
-                headlineContent = { Text("${formatSize(total)} used") },
-                supportingContent = { Text("$count file${if (count == 1) "" else "s"} · up to 2 GB per file (4 GB with Premium)") },
-            )
-            ListItem(
-                leadingContent = { Icon(Icons.Default.AccountCircle, null) },
-                headlineContent = { Text(settings.accountName.ifBlank { "Telegram account" }) },
-                supportingContent = { Text("Files are stored in your channel “${settings.chatTitle.ifBlank { "Telegram Drive" }}”") },
-            )
-
-            HorizontalDivider(Modifier.padding(vertical = 8.dp))
-            Section("Appearance")
-            ListItem(
-                modifier = Modifier.clickable { vm.setDynamicColor(!settings.dynamicColor) },
-                leadingContent = { Icon(Icons.Default.Palette, null) },
-                headlineContent = { Text("Dynamic color") },
-                supportingContent = { Text("Use colors from your wallpaper (Material You)") },
-                trailingContent = { Switch(checked = settings.dynamicColor, onCheckedChange = vm::setDynamicColor) },
-            )
-            val modes = listOf("System", "Light", "Dark")
-            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
-                modes.forEachIndexed { i, label ->
-                    SegmentedButton(
-                        selected = settings.themeMode == i,
-                        onClick = { vm.setThemeMode(i) },
-                        shape = SegmentedButtonDefaults.itemShape(i, modes.size),
-                    ) { Text(label) }
-                }
-            }
-
-            HorizontalDivider(Modifier.padding(vertical = 8.dp))
-            Section("Transfers")
-            ListItem(
-                modifier = Modifier.clickable { vm.setWifiOnly(!settings.wifiOnly) },
-                leadingContent = { Icon(Icons.Default.Wifi, null) },
-                headlineContent = { Text("Wi-Fi only") },
-                supportingContent = { Text("Upload and download only on Wi-Fi. On mobile data, transfers wait until you connect.") },
-                trailingContent = { Switch(checked = settings.wifiOnly, onCheckedChange = vm::setWifiOnly) },
-            )
-
-            HorizontalDivider(Modifier.padding(vertical = 8.dp))
-            Section("Camera backup")
-            ListItem(
-                modifier = Modifier.clickable { toggleCameraBackup(!settings.cameraBackup) },
-                leadingContent = { Icon(Icons.Default.PhotoCamera, null) },
-                headlineContent = { Text("Back up camera photos") },
-                supportingContent = { Text("New photos from the camera folder are uploaded to the “${CameraBackup.FOLDER_NAME}” folder automatically") },
-                trailingContent = { Switch(checked = settings.cameraBackup, onCheckedChange = { toggleCameraBackup(it) }) },
-            )
-            if (settings.cameraBackup) {
-                ListItem(
-                    modifier = Modifier.clickable { vm.setCameraVideos(!settings.cameraVideos) },
-                    leadingContent = { Icon(Icons.Default.Videocam, null) },
-                    headlineContent = { Text("Include videos") },
-                    trailingContent = { Switch(checked = settings.cameraVideos, onCheckedChange = vm::setCameraVideos) },
-                )
-                ListItem(
-                    modifier = Modifier.clickable { vm.setCameraWifiOnly(!settings.cameraWifiOnly) },
-                    leadingContent = { Icon(Icons.Default.Wifi, null) },
-                    headlineContent = { Text("Only on Wi-Fi") },
-                    trailingContent = { Switch(checked = settings.cameraWifiOnly, onCheckedChange = vm::setCameraWifiOnly) },
-                )
-                ListItem(
-                    modifier = Modifier.clickable { vm.setCameraChargingOnly(!settings.cameraChargingOnly) },
-                    leadingContent = { Icon(Icons.Default.BatteryChargingFull, null) },
-                    headlineContent = { Text("Only while charging") },
-                    trailingContent = { Switch(checked = settings.cameraChargingOnly, onCheckedChange = vm::setCameraChargingOnly) },
-                )
-            }
-
-            HorizontalDivider(Modifier.padding(vertical = 8.dp))
-            Section("Security")
-            ListItem(
-                modifier = Modifier.clickable { confirm = if (settings.pinEnabled) "pin_change" else "pin_new" },
-                leadingContent = { Icon(Icons.Default.Pin, null) },
-                headlineContent = { Text(if (settings.pinEnabled) "Change PIN" else "Lock with a PIN") },
-                supportingContent = {
-                    Text(if (settings.pinEnabled) "The app asks for your PIN when you open it" else "Ask for a PIN before anyone can open the app")
-                },
-            )
-            if (settings.pinEnabled) {
-                val biometricAvailable = remember { canUseBiometrics(context) }
-                ListItem(
-                    modifier = Modifier.clickable(enabled = biometricAvailable) { toggleBiometric(!settings.biometricUnlock) },
-                    leadingContent = { Icon(Icons.Default.Fingerprint, null) },
-                    headlineContent = { Text("Unlock with fingerprint or face") },
-                    supportingContent = {
-                        Text(
-                            if (biometricAvailable) "Your PIN still works if biometrics fail"
-                            else "Set up a fingerprint or face unlock in Android settings first"
-                        )
-                    },
-                    trailingContent = {
-                        Switch(checked = settings.biometricUnlock, onCheckedChange = { toggleBiometric(it) }, enabled = biometricAvailable)
-                    },
-                )
-                ListItem(
-                    leadingContent = { Icon(Icons.Default.Timer, null) },
-                    headlineContent = { Text("Lock after leaving the app") },
-                )
-                val timeouts = listOf(LockTimeout.IMMEDIATELY to "Immediately", LockTimeout.ONE_MINUTE to "1 min", LockTimeout.FIVE_MINUTES to "5 min")
-                SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
-                    timeouts.forEachIndexed { i, (value, label) ->
-                        SegmentedButton(
-                            selected = settings.lockTimeout == value,
-                            onClick = { vm.setLockTimeout(value) },
-                            shape = SegmentedButtonDefaults.itemShape(i, timeouts.size),
-                        ) { Text(label) }
-                    }
-                }
-                ListItem(
-                    modifier = Modifier.clickable { confirm = "pin_remove" },
-                    leadingContent = { Icon(Icons.Default.LockOpen, null) },
-                    headlineContent = { Text("Remove PIN") },
-                )
-            }
-
-            HorizontalDivider(Modifier.padding(vertical = 8.dp))
-            Section("Sync")
-            ListItem(
-                modifier = Modifier.clickable(enabled = !busy) { vm.syncNow() },
-                leadingContent = { Icon(Icons.Default.CloudSync, null) },
-                headlineContent = { Text("Save index now") },
-                supportingContent = {
-                    Text(
-                        when (val st = sync) {
-                            SyncState.Syncing -> "Saving…"
-                            is SyncState.Failed -> "Last save failed: ${st.message}"
-                            SyncState.Idle -> if (settings.lastSyncAt > 0) {
-                                "Last saved " + DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(settings.lastSyncAt))
-                            } else "The folder structure is saved in your channel"
-                        },
-                        color = if (sync is SyncState.Failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                },
-            )
-            ListItem(
-                modifier = Modifier.clickable(enabled = !busy) { confirm = "restore" },
-                leadingContent = { Icon(Icons.Default.CloudDownload, null) },
-                headlineContent = { Text("Restore from Telegram") },
-                supportingContent = { Text("Replace this phone's folder list with the one saved in the channel") },
-            )
-            ListItem(
-                modifier = Modifier.clickable(enabled = !busy) { vm.clearCache() },
-                leadingContent = { Icon(Icons.Default.CleaningServices, null) },
-                headlineContent = { Text("Clear cache") },
-                supportingContent = { Text("Delete thumbnails, previews and streamed media stored on this phone") },
-            )
-
-            HorizontalDivider(Modifier.padding(vertical = 8.dp))
-            ListItem(
-                modifier = Modifier.clickable(enabled = !busy) { confirm = "signout" },
-                leadingContent = { Icon(Icons.AutoMirrored.Filled.Logout, null, tint = MaterialTheme.colorScheme.error) },
-                headlineContent = { Text("Sign out", color = MaterialTheme.colorScheme.error) },
-                supportingContent = { Text("Your files stay in the channel; sign in again to get them back") },
-            )
-        }
-    }
+    val biometricAvailable = remember { canUseBiometrics(context) }
+    val timeouts = listOf(LockTimeout.IMMEDIATELY to "Immediately", LockTimeout.ONE_MINUTE to "1 min", LockTimeout.FIVE_MINUTES to "5 min")
+    val pages = listOf(
+        SettingPage("Look", listOf(
+            SettingGroup("Colors", listOf(
+                SettingRow(Icons.Default.DarkMode, "Theme", below = { Choice(listOf("System", "Light", "Dark"), settings.themeMode) { vm.setThemeMode(it) } }),
+                SettingRow(Icons.Default.Palette, "Dynamic color", "Use colors from your wallpaper (Material You)", checked = settings.dynamicColor) { vm.setDynamicColor(!settings.dynamicColor) },
+                SettingRow(Icons.Default.LibraryMusic, "Music player colors", "From each song's album art, or the same as everywhere else in the app",
+                    below = { PlayerColorsChoice(vm.music, if (settings.dynamicColor) "Material You" else "App colors") }),
+            )),
+        )),
+        SettingPage("Music", listOf(
+            SettingGroup("Library", listOf(
+                SettingRow(Icons.Default.FolderOpen, "Music folders", if (library.roots.isEmpty()) "Not chosen yet" else library.roots.joinToString { library.folderName(it) }) { musicFolders = true },
+                SettingRow(Icons.Default.Sync, "Scan songs", when (val st = scan) {
+                    is ScanState.Running -> "Reading titles, artists and covers: ${st.done} of ${st.total}"
+                    is ScanState.Waiting -> st.reason
+                    ScanState.Idle -> "Reads titles, artists and covers of new songs. Happens by itself, too."
+                }) { vm.scanMusic() },
+                SettingRow(Icons.Default.SignalCellularAlt, "Scan on mobile data", "Off: songs are only scanned on Wi-Fi. Scanning downloads a part of each song once.",
+                    checked = settings.musicMobileData) { vm.setMusicMobileData(!settings.musicMobileData) },
+            )),
+        )),
+        SettingPage("Transfers", listOf(
+            SettingGroup("Uploads and downloads", listOf(
+                SettingRow(Icons.Default.Wifi, "Wi-Fi only", "Upload and download only on Wi-Fi. On mobile data, transfers wait until you connect.", checked = settings.wifiOnly) { vm.setWifiOnly(!settings.wifiOnly) },
+            )),
+            SettingGroup("Camera backup", listOfNotNull(
+                SettingRow(Icons.Default.PhotoCamera, "Back up camera photos", "New photos from the camera folder are uploaded to the “${CameraBackup.FOLDER_NAME}” folder automatically",
+                    checked = settings.cameraBackup) { toggleCameraBackup(!settings.cameraBackup) },
+                if (settings.cameraBackup) SettingRow(Icons.Default.Videocam, "Include videos", checked = settings.cameraVideos) { vm.setCameraVideos(!settings.cameraVideos) } else null,
+                if (settings.cameraBackup) SettingRow(Icons.Default.Wifi, "Only on Wi-Fi", checked = settings.cameraWifiOnly) { vm.setCameraWifiOnly(!settings.cameraWifiOnly) } else null,
+                if (settings.cameraBackup) SettingRow(Icons.Default.BatteryChargingFull, "Only while charging", checked = settings.cameraChargingOnly) { vm.setCameraChargingOnly(!settings.cameraChargingOnly) } else null,
+            )),
+        )),
+        SettingPage("Security", listOf(
+            SettingGroup("App lock", listOfNotNull(
+                SettingRow(Icons.Default.Pin, if (settings.pinEnabled) "Change PIN" else "Lock with a PIN",
+                    if (settings.pinEnabled) "The app asks for your PIN when you open it" else "Ask for a PIN before anyone can open the app") { confirm = if (settings.pinEnabled) "pin_change" else "pin_new" },
+                if (settings.pinEnabled) SettingRow(Icons.Default.Fingerprint, "Unlock with fingerprint or face",
+                    if (biometricAvailable) "Your PIN still works if biometrics fail" else "Set up a fingerprint or face unlock in Android settings first",
+                    checked = settings.biometricUnlock, enabled = biometricAvailable) { toggleBiometric(!settings.biometricUnlock) } else null,
+                if (settings.pinEnabled) SettingRow(Icons.Default.Timer, "Lock after leaving the app",
+                    below = { Choice(timeouts.map { it.second }, timeouts.indexOfFirst { it.first == settings.lockTimeout }) { vm.setLockTimeout(timeouts[it].first) } }) else null,
+                if (settings.pinEnabled) SettingRow(Icons.Default.LockOpen, "Remove PIN") { confirm = "pin_remove" } else null,
+            )),
+        )),
+        SettingPage("Account", listOf(
+            SettingGroup("Telegram", listOf(
+                SettingRow(Icons.Default.AccountCircle, settings.accountName.ifBlank { "Telegram account" }, "Files are stored in your channel “${settings.chatTitle.ifBlank { "Telegram Drive" }}”"),
+                SettingRow(Icons.Default.Storage, "${formatSize(total)} used", "$count file${if (count == 1) "" else "s"} · up to 2 GB per file (4 GB with Premium)"),
+            )),
+            SettingGroup("Sync", listOf(
+                SettingRow(Icons.Default.CloudSync, "Save index now", when (val st = sync) {
+                    SyncState.Syncing -> "Saving…"
+                    is SyncState.Failed -> "Last save failed: ${st.message}"
+                    SyncState.Idle -> if (settings.lastSyncAt > 0) {
+                        "Last saved " + DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(settings.lastSyncAt))
+                    } else "The folder structure is saved in your channel"
+                }, enabled = !busy, error = sync is SyncState.Failed) { vm.syncNow() },
+                SettingRow(Icons.Default.CloudDownload, "Restore from Telegram", "Replace this phone's folder list with the one saved in the channel", enabled = !busy) { confirm = "restore" },
+                SettingRow(Icons.Default.CleaningServices, "Clear cache", "Delete thumbnails, previews and streamed media stored on this phone", enabled = !busy) { vm.clearCache() },
+            )),
+            SettingGroup("Session", listOf(
+                SettingRow(Icons.AutoMirrored.Filled.Logout, "Sign out", "Your files stay in the channel; sign in again to get them back", danger = true, enabled = !busy) { confirm = "signout" },
+            )),
+        )),
+    )
+    SettingsPages(pages, state, busy, snackbar, Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)))
 
     when (confirm) {
         "camera_existing" -> AlertDialog(
@@ -416,14 +308,4 @@ fun SettingsScreen(onSignedOut: () -> Unit) {
             dismissButton = { TextButton(onClick = { confirm = null }) { Text("Cancel") } },
         )
     }
-}
-
-@Composable
-private fun Section(title: String) {
-    Text(
-        title,
-        style = MaterialTheme.typography.titleSmall,
-        color = MaterialTheme.colorScheme.primary,
-        modifier = Modifier.padding(start = 16.dp, top = 16.dp, bottom = 4.dp),
-    )
 }

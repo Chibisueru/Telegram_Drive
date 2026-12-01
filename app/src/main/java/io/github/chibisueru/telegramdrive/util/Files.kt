@@ -4,6 +4,7 @@ import android.webkit.MimeTypeMap
 import java.text.DateFormat
 import java.util.Date
 import java.util.Locale
+import io.github.chibisueru.telegramdrive.shared.music.audioExtensions
 
 enum class FileKind { IMAGE, VIDEO, AUDIO, PDF, TEXT, ARCHIVE, APK, OTHER }
 
@@ -12,8 +13,6 @@ private val textExtensions = setOf(
     "kt", "kts", "java", "py", "js", "ts", "c", "h", "cpp", "rs", "go", "sh", "html", "css", "sql", "gradle", "toml",
 )
 private val archiveExtensions = setOf("zip", "rar", "7z", "tar", "gz", "bz2", "xz", "zst")
-/** Formats the built-in music player plays (Android's decoders). */
-val audioExtensions = setOf("mp3", "flac", "opus", "ogg", "oga", "m4a", "m4b", "aac", "wav", "wave", "alac", "aif", "aiff", "mka", "amr", "3ga", "weba", "mid", "midi")
 private val videoExtensions = setOf("mp4", "m4v", "mkv", "webm", "mov", "3gp", "avi", "ts")
 
 fun extensionOf(name: String) = name.substringAfterLast('.', "").lowercase(Locale.ROOT)

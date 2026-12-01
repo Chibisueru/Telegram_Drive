@@ -5,6 +5,7 @@ on:
     tags: ['v*']
     paths:
       - 'desktop/**'
+      - 'shared/**'
       - 'packaging/**'
       - 'gradle/**'
       - '*.gradle.kts'

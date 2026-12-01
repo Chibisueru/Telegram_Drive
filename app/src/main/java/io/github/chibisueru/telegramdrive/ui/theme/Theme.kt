@@ -1,7 +1,7 @@
 package io.github.chibisueru.telegramdrive.ui.theme
 
+import io.github.chibisueru.telegramdrive.shared.ui.ExpressiveTheme
 import androidx.compose.foundation.isSystemInDarkTheme
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
@@ -57,5 +57,5 @@ fun TgDriveTheme(themeMode: Int, dynamicColor: Boolean, content: @Composable () 
         dark -> DarkColors
         else -> LightColors
     }
-    MaterialTheme(colorScheme = scheme, content = content)
+    ExpressiveTheme(scheme, content)
 }

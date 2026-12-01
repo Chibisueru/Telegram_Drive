@@ -47,6 +47,8 @@ fun kindOf(mime: String, name: String): FileKind {
         mime.startsWith("image/") -> FileKind.IMAGE
         mime.startsWith("video/") -> FileKind.VIDEO
         mime.startsWith("audio/") -> FileKind.AUDIO
+        // Music uploaded with a generic type ("application/octet-stream", "application/ogg").
+        ext in io.github.chibisueru.telegramdrive.shared.music.audioExtensions -> FileKind.AUDIO
         mime == "application/pdf" -> FileKind.PDF
         mime == "application/vnd.android.package-archive" -> FileKind.APK
         mime.startsWith("text/") || mime == "application/json" || mime == "application/xml" ||

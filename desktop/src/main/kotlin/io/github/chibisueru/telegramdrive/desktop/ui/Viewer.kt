@@ -1,6 +1,6 @@
 package io.github.chibisueru.telegramdrive.desktop.ui
 
-import androidx.compose.runtime.collectAsState
+import kotlinx.coroutines.flow.dropWhile
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.distinctUntilChanged
 import androidx.compose.foundation.Image
@@ -110,22 +110,19 @@ fun Viewer(c: AppContainer, start: DriveFile, siblings: List<DriveFile>, onDownl
     val file = list[index.coerceIn(0, list.lastIndex)]
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { focus.requestFocus() }
+    LaunchedEffect(file.id) { c.drive.markOpened(file.id) }
     fun step(d: Int) { index = (index + d).coerceIn(0, list.lastIndex) }
     /** Space plays/pauses the video or music on screen. */
     var toggleMedia by remember { mutableStateOf<(() -> Unit)?>(null) }
     LaunchedEffect(file.id) { toggleMedia = null }
     val fullscreen = LocalFullscreen.current
     val kind = kindOf(file.mimeType, file.name)
-    // The music player moves on to other songs by itself: the title bar follows the one playing,
-    // once the opened one has started (another may have been playing before).
-    val queue by remember { c.music.state.map { it.queue to it.index }.distinctUntilChanged() }.collectAsState(emptyList<DriveFile>() to -1)
-    val playing = queue.first.getOrNull(queue.second)
-    var started by remember(file.id) { mutableStateOf(false) }
-    LaunchedEffect(file.id, playing?.id) { if (playing?.id == file.id) started = true }
-    val song = playing?.takeIf { kind == FileKind.AUDIO && started }
-    val shown = song ?: file
-    val place = if (song != null) queue.second to queue.first.size else index to list.size
-    LaunchedEffect(shown.id) { c.drive.markOpened(shown.id) }
+    // When the music player moves on to another song by itself, the viewer moves on with it
+    // (once the opened song has started: another may have been playing before).
+    LaunchedEffect(file.id) {
+        if (kind == FileKind.AUDIO) c.music.state.map { it.current?.id }.distinctUntilChanged().dropWhile { it != file.id }
+            .collect { id -> list.indexOfFirst { it.id == id }.takeIf { it >= 0 }?.let { index = it } }
+    }
     // A fullscreen video gets the whole window; leaving the video leaves fullscreen.
     val immersive = kind == FileKind.VIDEO && fullscreen.isFullscreen()
     LaunchedEffect(kind) { if (kind != FileKind.VIDEO && fullscreen.isFullscreen()) fullscreen.set(false) }
@@ -137,8 +134,8 @@ fun Viewer(c: AppContainer, start: DriveFile, siblings: List<DriveFile>, onDownl
             when (e.key) {
                 Key.Escape -> { if (fullscreen.isFullscreen()) fullscreen.set(false) else onClose(); true }
                 Key.Spacebar -> { toggleMedia?.invoke(); toggleMedia != null }
-                Key.DirectionLeft -> { if (kind == FileKind.AUDIO) c.music.previous() else step(-1); true }
-                Key.DirectionRight -> { if (kind == FileKind.AUDIO) c.music.next() else step(1); true }
+                Key.DirectionLeft -> { step(-1); true }
+                Key.DirectionRight -> { step(1); true }
                 else -> false
             }
         },
@@ -147,13 +144,13 @@ fun Viewer(c: AppContainer, start: DriveFile, siblings: List<DriveFile>, onDownl
             if (!immersive) Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = onClose) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Close", tint = Color.White) }
                 Column(Modifier.weight(1f).padding(horizontal = 8.dp)) {
-                    Text(shown.name, color = Color.White, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(file.name, color = Color.White, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(
-                        "${formatSize(shown.size)} · ${formatDate(shown.createdAt)}" + if (place.second > 1) " · ${place.first + 1} of ${place.second}" else "",
+                        "${formatSize(file.size)} · ${formatDate(file.createdAt)}" + if (list.size > 1) " · ${index + 1} of ${list.size}" else "",
                         color = Color.White.copy(alpha = 0.7f), style = MaterialTheme.typography.bodySmall,
                     )
                 }
-                IconButton(onClick = { onDownload(shown) }) { Icon(Icons.Filled.Download, "Download", tint = Color.White) }
+                IconButton(onClick = { onDownload(file) }) { Icon(Icons.Filled.Download, "Download", tint = Color.White) }
             }
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 when {
@@ -165,8 +162,7 @@ fun Viewer(c: AppContainer, start: DriveFile, siblings: List<DriveFile>, onDownl
                     kind == FileKind.TEXT && file.size < 5_000_000 -> TextView(c, file)
                     else -> ExternalView(c, file, kind)
                 }
-                // Music has the player's own previous/next buttons.
-                if (list.size > 1 && !immersive && kind != FileKind.AUDIO) {
+                if (list.size > 1 && !immersive) {
                     NavButton(Icons.AutoMirrored.Filled.KeyboardArrowLeft, "Previous", index > 0, Modifier.align(Alignment.CenterStart)) { step(-1) }
                     NavButton(Icons.AutoMirrored.Filled.KeyboardArrowRight, "Next", index < list.lastIndex, Modifier.align(Alignment.CenterEnd)) { step(1) }
                 }

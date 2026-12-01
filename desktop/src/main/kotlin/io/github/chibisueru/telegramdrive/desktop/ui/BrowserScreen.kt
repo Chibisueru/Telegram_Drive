@@ -1,5 +1,17 @@
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
+
 package io.github.chibisueru.telegramdrive.desktop.ui
 
+import io.github.chibisueru.telegramdrive.shared.ui.rememberPages
+import androidx.compose.foundation.pager.HorizontalPager
+import io.github.chibisueru.telegramdrive.shared.ui.groupShape
+import io.github.chibisueru.telegramdrive.shared.ui.Bubble
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.lazy.itemsIndexed
+import io.github.chibisueru.telegramdrive.shared.ui.bouncy
+import io.github.chibisueru.telegramdrive.shared.ui.ShapedIcon
+import androidx.compose.material3.MaterialShapes
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.Crossfade
 import androidx.compose.foundation.ContextMenuArea
@@ -59,12 +71,9 @@ import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
@@ -72,7 +81,6 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.foundation.TooltipArea
 import androidx.compose.foundation.VerticalScrollbar
 import androidx.compose.foundation.rememberScrollbarAdapter
@@ -86,7 +94,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -119,7 +126,7 @@ import io.github.chibisueru.telegramdrive.desktop.data.formatSize
 
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
-fun BrowserScreen(c: AppContainer, state: BrowserState) {
+fun BrowserScreen(c: AppContainer, state: BrowserState, onTransfers: () -> Unit = {}) {
     val idx by c.drive.index.collectAsState()
     val settings by c.settings.flow.collectAsState()
     val items = remember(idx, settings, state.folderId, state.special, state.query) { state.items(idx, settings) }
@@ -131,6 +138,7 @@ fun BrowserScreen(c: AppContainer, state: BrowserState) {
     val snackbar = remember { SnackbarHostState() }
 
     var newFolder by remember { mutableStateOf(false) }
+    var searchOpen by remember { mutableStateOf(state.query.isNotEmpty()) }
     var renaming by remember { mutableStateOf<DriveItem?>(null) }
     var moving by remember { mutableStateOf<List<DriveItem>?>(null) }
     var deleting by remember { mutableStateOf<List<DriveItem>?>(null) }
@@ -197,12 +205,19 @@ fun BrowserScreen(c: AppContainer, state: BrowserState) {
         }
     }
 
+    // My Drive, Favorites, Recent and Trash, to swipe between.
+    val pager = rememberPages(state.special?.let { it.ordinal + 1 } ?: 0, Special.entries.size + 1) { page ->
+        if (!state.searching) if (page == 0) state.showDrive() else state.openSpecial(Special.entries[page - 1])
+    }
+
     Box(Modifier.fillMaxSize()) {
         Column(
             Modifier.fillMaxSize().focusRequester(focus).focusable().onKeyEvent { e ->
                 if (e.type != KeyEventType.KeyDown) return@onKeyEvent false
                 when {
                     (if (AppDirs.isMac) e.isMetaPressed else e.isCtrlPressed) && e.key == Key.A -> { state.selection = items.map { it.id }.toSet(); true }
+                    (if (AppDirs.isMac) e.isMetaPressed else e.isCtrlPressed) && e.key == Key.F -> { searchOpen = true; true }
+                    e.key == Key.Escape && searchOpen -> { state.query = ""; searchOpen = false; focus.requestFocus(); true }
                     e.key == Key.Escape -> { if (state.selection.isNotEmpty()) state.selection = emptySet() else state.goUp(idx); true }
                     e.key == Key.Backspace -> { state.goUp(idx); true }
                     e.key == Key.Enter && selected.size == 1 -> { state.open(selected[0], items); true }
@@ -212,47 +227,42 @@ fun BrowserScreen(c: AppContainer, state: BrowserState) {
                 }
             },
         ) {
-            // ---- Top bar ----
+            // ---- Title ----
+            val inFolder = state.folderId != null && state.special == null && !state.searching
             Row(
-                Modifier.fillMaxWidth().padding(start = 8.dp, end = 16.dp, top = 12.dp, bottom = 4.dp),
+                Modifier.fillMaxWidth().height(76.dp).padding(start = if (inFolder) 8.dp else 20.dp, end = 12.dp, top = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                val canGoUp = state.folderId != null || state.special != null || state.searching
-                IconButton(onClick = { state.goUp(idx) }, enabled = canGoUp) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
-                Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
-                    when {
-                        state.searching -> Title("Search results")
-                        state.special != null -> Title(state.special!!.title)
-                        else -> {
-                            Crumb("My Drive", path.isEmpty()) { state.openFolder(null) }
-                            path.forEachIndexed { i, f ->
-                                Text("›", Modifier.padding(horizontal = 4.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                Crumb(f.name, i == path.lastIndex) { state.openFolder(f.id) }
-                            }
+                if (inFolder) Action(Icons.AutoMirrored.Filled.ArrowBack, "Back") { state.goUp(idx) }
+                Column(Modifier.weight(1f).padding(start = if (inFolder) 4.dp else 0.dp)) {
+                    Text(
+                        if (inFolder) path.lastOrNull()?.name ?: "Drive" else "Drive",
+                        style = if (inFolder) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.displaySmall,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    )
+                    if (inFolder) Row(Modifier.horizontalScroll(rememberScrollState(Int.MAX_VALUE)), verticalAlignment = Alignment.CenterVertically) {
+                        Crumb("My Drive", false) { state.openFolder(null) }
+                        path.forEachIndexed { i, f ->
+                            Text("›", Modifier.padding(horizontal = 2.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Crumb(f.name, i == path.lastIndex) { state.openFolder(f.id) }
                         }
                     }
                 }
+                Action(Icons.Filled.Search, "Search (Ctrl+F)") { if (searchOpen) { state.query = ""; searchOpen = false } else searchOpen = true }
+                Action(Icons.Filled.Refresh, "Check for changes from other devices") { c.refreshSoon() }
+                TransfersButton(c, onTransfers)
+            }
+            if (searchOpen) {
+                val searchFocus = remember { FocusRequester() }
                 OutlinedTextField(
                     state.query, { state.query = it; state.selection = emptySet() },
-                    placeholder = { Text("Search") }, singleLine = true,
+                    placeholder = { Text("Search your drive") }, singleLine = true,
                     leadingIcon = { Icon(Icons.Filled.Search, null) },
-                    trailingIcon = { if (state.query.isNotEmpty()) IconButton(onClick = { state.query = "" }) { Icon(Icons.Filled.Close, "Clear") } },
-                    shape = RoundedCornerShape(28.dp),
-                    modifier = Modifier.width(260.dp),
+                    trailingIcon = { IconButton(onClick = { state.query = ""; searchOpen = false }) { Icon(Icons.Filled.Close, "Close search") } },
+                    shape = RoundedCornerShape(50),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).focusRequester(searchFocus),
                 )
-                Action(Icons.Filled.Refresh, "Check for changes from other devices") { c.refreshSoon() }
-                ViewMenu(settings.viewMode) { m -> c.settings.update { it.copy(viewMode = m) } }
-                if (state.special != Special.RECENT && !inTrash) SortMenu(state.sortOf(settings), state::setSort)
-                if (state.special == null && !state.searching) {
-                    OutlinedButton(onClick = { newFolder = true }) {
-                        Icon(Icons.Filled.CreateNewFolder, null, Modifier.size(18.dp)); Text("  New folder")
-                    }
-                    UploadButton(
-                        onFiles = { Pickers.pickFiles().takeIf { it.isNotEmpty() }?.let { upload(c, state, it) } },
-                        onFolder = { Pickers.pickFolders("Upload folders (with everything inside)").takeIf { it.isNotEmpty() }?.let { upload(c, state, it) } },
-                    )
-                }
+                LaunchedEffect(Unit) { searchFocus.requestFocus() }
             }
 
             // ---- Quick access, or the selection bar in its place ---- (the same height, so the files don't move)
@@ -288,28 +298,45 @@ fun BrowserScreen(c: AppContainer, state: BrowserState) {
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Chip("My Drive", Icons.Filled.Folder, state.special == null && !state.searching) { state.openFolder(null) }
-                        Chip("Favorites", Icons.Filled.Star, state.special == Special.FAVORITES) { state.openSpecial(Special.FAVORITES) }
-                        Chip("Recent", Icons.Filled.History, state.special == Special.RECENT) { state.openSpecial(Special.RECENT) }
-                        Chip("Trash", Icons.Filled.Delete, inTrash) { state.openSpecial(Special.TRASH) }
-                        Spacer(Modifier.weight(1f))
-                        if (inTrash) {
-                            Text("Items are deleted for good after $TRASH_DAYS days", style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            TextButton(onClick = { emptyingTrash = true }, enabled = items.isNotEmpty()) { Text("Empty trash") }
+                        Bubble("My Drive", !state.searching && pager.targetPage == 0) { searchOpen = false; if (state.special == null) state.openFolder(null) else state.showDrive() }
+                        listOf(Special.FAVORITES, Special.RECENT, Special.TRASH).forEach { sp ->
+                            Bubble(sp.title, !state.searching && pager.targetPage == sp.ordinal + 1) { searchOpen = false; state.openSpecial(sp) }
                         }
                     }
                 }
             }
+            // ---- Upload and new folder; view and sort ----
+            Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 12.dp, top = 4.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (inTrash) androidx.compose.material3.FilledTonalButton({ emptyingTrash = true }, androidx.compose.material3.ButtonDefaults.shapes(), enabled = items.isNotEmpty()) { Text("Empty trash") }
+                else if (state.special == null && !state.searching) {
+                    UploadButton(
+                        onFiles = { Pickers.pickFiles().takeIf { it.isNotEmpty() }?.let { upload(c, state, it) } },
+                        onFolder = { Pickers.pickFolders("Upload folders (with everything inside)").takeIf { it.isNotEmpty() }?.let { upload(c, state, it) } },
+                    )
+                    androidx.compose.material3.FilledTonalButton({ newFolder = true }, androidx.compose.material3.ButtonDefaults.shapes()) {
+                        Icon(Icons.Filled.CreateNewFolder, null, Modifier.size(18.dp)); Text("  New folder")
+                    }
+                }
+                Text(
+                    if (inTrash) "Items are deleted for good after $TRASH_DAYS days" else if (items.size == 1) "1 item" else "${items.size} items",
+                    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(horizontal = 4.dp),
+                )
+                ViewMenu(settings.viewMode) { m -> c.settings.update { it.copy(viewMode = m) } }
+                if (state.special != Special.RECENT && !inTrash) SortMenu(state.sortOf(settings), state::setSort)
+            }
 
             // ---- Content ----
-            Box(Modifier.weight(1f).fillMaxWidth()) {
+            @Composable
+            fun Page(special: Special?) = Box(Modifier.fillMaxSize()) {
+                @Suppress("NAME_SHADOWING")
+                val items = if (special == state.special) items else remember(idx, settings, state.folderId, special) { state.items(idx, settings, special) }
                 if (items.isEmpty()) {
                     when {
                         state.searching -> EmptyState(Icons.Filled.Search, "Nothing found", "No file or folder name contains “${state.query.trim()}”.")
-                        state.special == Special.FAVORITES -> EmptyState(Icons.Outlined.StarOutline, "No favorites yet", "Right-click a file or folder and choose “Add to Favorites”.")
-                        state.special == Special.RECENT -> EmptyState(Icons.Filled.History, "Nothing opened yet", "Files you open on this computer show up here.")
-                        inTrash -> EmptyState(Icons.Outlined.Delete, "Trash is empty", "Deleted items stay here for $TRASH_DAYS days.")
+                        special == Special.FAVORITES -> EmptyState(Icons.Outlined.StarOutline, "No favorites yet", "Right-click a file or folder and choose “Add to Favorites”.")
+                        special == Special.RECENT -> EmptyState(Icons.Filled.History, "Nothing opened yet", "Files you open on this computer show up here.")
+                        special == Special.TRASH -> EmptyState(Icons.Outlined.Delete, "Trash is empty", "Deleted items stay here for $TRASH_DAYS days.")
                         else -> EmptyState(Icons.Outlined.CloudUpload, "This folder is empty", "Drag files or folders here, or use Upload.")
                     }
                 } else when (settings.viewMode) {
@@ -317,11 +344,11 @@ fun BrowserScreen(c: AppContainer, state: BrowserState) {
                         val compact = settings.viewMode == ViewMode.COMPACT
                         val listState = rememberLazyListState()
                         VerticalScrollbar(rememberScrollbarAdapter(listState), Modifier.align(Alignment.CenterEnd).fillMaxHeight().padding(end = 2.dp))
-                        LazyColumn(Modifier.fillMaxSize().padding(end = 10.dp), state = listState, contentPadding = PaddingValues(start = 8.dp, end = 8.dp, bottom = 24.dp)) {
+                        LazyColumn(Modifier.fillMaxSize().padding(end = 10.dp), state = listState, contentPadding = PaddingValues(start = 12.dp, end = 4.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                             item { ListHeader(showLocation = false) }
-                            items(items, key = { it.id }) { item ->
+                            itemsIndexed(items, key = { _, it -> it.id }) { i, item ->
                                 ContextMenuArea(items = { menuFor(item) }) {
-                                    ListRow(c, item, item.id in state.selection, compact, inTrash, state.selection.isNotEmpty(), { toggle(item) }) { click(item) }
+                                    ListRow(c, item, i == 0, i == items.lastIndex, item.id in state.selection, compact, special == Special.TRASH, state.selection.isNotEmpty(), { toggle(item) }) { click(item) }
                                 }
                             }
                         }
@@ -347,6 +374,8 @@ fun BrowserScreen(c: AppContainer, state: BrowserState) {
                     }
                 }
             }
+            if (state.searching) Box(Modifier.weight(1f).fillMaxWidth()) { Page(state.special) }
+            else HorizontalPager(pager, Modifier.weight(1f).fillMaxWidth(), userScrollEnabled = selected.isEmpty()) { page -> Page(if (page == 0) null else Special.entries[page - 1]) }
         }
         SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).padding(16.dp))
     }
@@ -391,35 +420,27 @@ fun upload(c: AppContainer, state: BrowserState, files: List<java.io.File>) {
 }
 
 @Composable
-private fun Title(text: String) = Text(text, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
-
-@Composable
 private fun Crumb(text: String, current: Boolean, onClick: () -> Unit) {
     Text(
         text,
-        style = if (current) MaterialTheme.typography.titleLarge else MaterialTheme.typography.titleMedium,
+        style = MaterialTheme.typography.bodyMedium,
         color = if (current) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
         maxLines = 1, overflow = TextOverflow.Ellipsis,
-        modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable(onClick = onClick).padding(horizontal = 6.dp, vertical = 4.dp),
+        modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable(onClick = onClick).padding(horizontal = 4.dp, vertical = 1.dp),
     )
-}
-
-@Composable
-private fun Chip(label: String, icon: ImageVector, selected: Boolean, onClick: () -> Unit) {
-    FilterChip(selected = selected, onClick = onClick, label = { Text(label) },
-        leadingIcon = { Icon(if (selected) Icons.Filled.Check else icon, null, Modifier.size(18.dp)) })
 }
 
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
-fun Action(icon: ImageVector, label: String, onClick: () -> Unit) {
+fun Action(icon: ImageVector, label: String, tonal: Boolean = false, onClick: () -> Unit) {
     TooltipArea(tooltip = {
         Surface(shape = RoundedCornerShape(6.dp), color = MaterialTheme.colorScheme.inverseSurface) {
             Text(label, Modifier.padding(horizontal = 8.dp, vertical = 4.dp), color = MaterialTheme.colorScheme.inverseOnSurface,
                 style = MaterialTheme.typography.bodySmall)
         }
     }) {
-        IconButton(onClick = onClick) { Icon(icon, label) }
+        if (tonal) androidx.compose.material3.FilledTonalIconButton(onClick, androidx.compose.material3.IconButtonDefaults.shapes()) { Icon(icon, label) }
+        else IconButton(onClick, androidx.compose.material3.IconButtonDefaults.shapes()) { Icon(icon, label) }
     }
 }
 
@@ -427,7 +448,7 @@ fun Action(icon: ImageVector, label: String, onClick: () -> Unit) {
 private fun ViewMenu(current: ViewMode, onPick: (ViewMode) -> Unit) {
     var open by remember { mutableStateOf(false) }
     Box {
-        Action(Icons.Outlined.GridView, "View") { open = true }
+        Action(Icons.Outlined.GridView, "View", tonal = true) { open = true }
         DropdownMenu(open, { open = false }) {
             ViewMode.entries.forEach { m ->
                 DropdownMenuItem(text = { Text(m.label) }, onClick = { onPick(m); open = false },
@@ -441,7 +462,7 @@ private fun ViewMenu(current: ViewMode, onPick: (ViewMode) -> Unit) {
 private fun SortMenu(current: SortMode, onPick: (SortMode) -> Unit) {
     var open by remember { mutableStateOf(false) }
     Box {
-        Action(Icons.AutoMirrored.Filled.Sort, "Sort this folder") { open = true }
+        Action(Icons.AutoMirrored.Filled.Sort, "Sort this folder", tonal = true) { open = true }
         DropdownMenu(open, { open = false }) {
             Text("Sort this folder", Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
                 style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
@@ -457,7 +478,7 @@ private fun SortMenu(current: SortMode, onPick: (SortMode) -> Unit) {
 private fun UploadButton(onFiles: () -> Unit, onFolder: () -> Unit) {
     var open by remember { mutableStateOf(false) }
     Box {
-        Button(onClick = { open = true }) { Icon(Icons.Filled.Upload, null, Modifier.size(18.dp)); Text("  Upload") }
+        Button({ open = true }, androidx.compose.material3.ButtonDefaults.shapes()) { Icon(Icons.Filled.Upload, null, Modifier.size(18.dp)); Text("  Upload") }
         DropdownMenu(open, { open = false }) {
             DropdownMenuItem(text = { Text("Files…") }, onClick = { open = false; onFiles() },
                 leadingIcon = { Icon(Icons.Filled.Upload, null) })
@@ -479,7 +500,6 @@ private fun ListHeader(showLocation: Boolean) {
             HeaderText("Added", Modifier.width(130.dp))
             HeaderText("Size", Modifier.width(90.dp))
         }
-        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
     }
 }
 
@@ -489,18 +509,18 @@ private fun HeaderText(text: String, modifier: Modifier) =
 
 @Composable
 private fun ListRow(
-    c: AppContainer, item: DriveItem, selected: Boolean, compact: Boolean, inTrash: Boolean,
+    c: AppContainer, item: DriveItem, first: Boolean, last: Boolean, selected: Boolean, compact: Boolean, inTrash: Boolean,
     selecting: Boolean, onToggle: () -> Unit, onClick: () -> Unit,
 ) {
     val hover = remember { MutableInteractionSource() }
     val hovered by hover.collectIsHoveredAsState()
     val bg = when {
-        selected -> MaterialTheme.colorScheme.secondaryContainer
-        hovered -> MaterialTheme.colorScheme.surfaceContainerHigh
-        else -> MaterialTheme.colorScheme.surface
+        selected -> MaterialTheme.colorScheme.primaryContainer
+        hovered -> MaterialTheme.colorScheme.surfaceContainerHighest
+        else -> MaterialTheme.colorScheme.surfaceContainer
     }
     Row(
-        Modifier.fillMaxWidth().height(if (compact) 36.dp else 52.dp).clip(RoundedCornerShape(10.dp)).background(bg)
+        Modifier.fillMaxWidth().height(if (compact) 38.dp else 56.dp).clip(groupShape(first, last, selected)).background(bg)
             .hoverable(hover).clickable(onClick = onClick).pointerHoverIcon(PointerIcon.Hand).padding(horizontal = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -525,13 +545,13 @@ private fun ListRow(
 @Composable
 private fun ItemIcon(c: AppContainer, item: DriveItem, size: androidx.compose.ui.unit.Dp) {
     when (item) {
-        is DriveItem.Dir -> Icon(Icons.Filled.Folder, null, Modifier.size(size), tint = MaterialTheme.colorScheme.primary)
+        is DriveItem.Dir -> ShapedIcon(Icons.Filled.Folder, MaterialShapes.Cookie6Sided, size + 4.dp, MaterialTheme.colorScheme.primaryContainer, MaterialTheme.colorScheme.onPrimaryContainer)
         is DriveItem.Doc -> {
             val thumb = thumbnailOf(c.files, item.file)
             if (thumb != null) {
-                Image(thumb, null, Modifier.size(size).clip(RoundedCornerShape(6.dp)), contentScale = ContentScale.Crop)
+                Image(thumb, null, Modifier.size(size).clip(RoundedCornerShape(12.dp)), contentScale = ContentScale.Crop)
             } else {
-                Icon(iconFor(item.file), null, Modifier.size(size), tint = kindColor(item.file))
+                ShapedIcon(iconFor(item.file), MaterialShapes.Cookie4Sided, size + 4.dp, kindColor(item.file).copy(alpha = 0.16f), kindColor(item.file))
             }
         }
     }
@@ -541,26 +561,27 @@ private fun ItemIcon(c: AppContainer, item: DriveItem, size: androidx.compose.ui
 private fun GridCell(c: AppContainer, item: DriveItem, selected: Boolean, selecting: Boolean, onToggle: () -> Unit, onClick: () -> Unit) {
     val hover = remember { MutableInteractionSource() }
     val hovered by hover.collectIsHoveredAsState()
+    val corner by androidx.compose.animation.core.animateDpAsState(if (selected) 40.dp else 24.dp, androidx.compose.animation.core.spring(0.5f, 400f))
     Surface(
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(corner.coerceAtLeast(0.dp)),
         color = when {
             selected -> MaterialTheme.colorScheme.secondaryContainer
             hovered -> MaterialTheme.colorScheme.surfaceContainerHigh
             else -> MaterialTheme.colorScheme.surfaceContainerLow
         },
-        modifier = Modifier.clip(RoundedCornerShape(16.dp)).hoverable(hover).clickable(onClick = onClick).pointerHoverIcon(PointerIcon.Hand),
+        modifier = Modifier.bouncy(hover, 0.97f).clip(RoundedCornerShape(corner.coerceAtLeast(0.dp))).hoverable(hover).clickable(hover, androidx.compose.material3.ripple(), onClick = onClick).pointerHoverIcon(PointerIcon.Hand),
     ) {
         Column {
             Box(
-                Modifier.fillMaxWidth().aspectRatio(1.25f).padding(8.dp).clip(RoundedCornerShape(12.dp))
+                Modifier.fillMaxWidth().aspectRatio(1.25f).padding(8.dp).clip(RoundedCornerShape(18.dp))
                     .background(MaterialTheme.colorScheme.surfaceContainerHighest),
                 contentAlignment = Alignment.Center,
             ) {
                 val thumb = (item as? DriveItem.Doc)?.let { thumbnailOf(c.files, it.file) }
                 when {
                     thumb != null -> Image(thumb, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-                    item is DriveItem.Dir -> Icon(Icons.Filled.Folder, null, Modifier.size(56.dp), tint = MaterialTheme.colorScheme.primary)
-                    item is DriveItem.Doc -> Icon(iconFor(item.file), null, Modifier.size(48.dp), tint = kindColor(item.file))
+                    item is DriveItem.Dir -> ShapedIcon(Icons.Filled.Folder, MaterialShapes.Cookie6Sided, 84.dp, MaterialTheme.colorScheme.primaryContainer, MaterialTheme.colorScheme.onPrimaryContainer)
+                    item is DriveItem.Doc -> ShapedIcon(iconFor(item.file), MaterialShapes.Cookie4Sided, 76.dp, kindColor(item.file).copy(alpha = 0.16f), kindColor(item.file))
                 }
                 if (item.starred) Icon(Icons.Filled.Star, "Favorite", Modifier.align(Alignment.TopEnd).padding(6.dp).size(18.dp),
                     tint = MaterialTheme.colorScheme.tertiary)

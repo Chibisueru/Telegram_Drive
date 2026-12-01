@@ -1,9 +1,22 @@
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
+
 package io.github.chibisueru.telegramdrive.ui.browser
 
+import io.github.chibisueru.telegramdrive.shared.ui.groupShape
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.animation.animateColorAsState
+import io.github.chibisueru.telegramdrive.shared.ui.bouncy
+import androidx.compose.material3.ripple
+import androidx.compose.material3.toShape
+import androidx.compose.material3.MaterialShapes
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Card
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -23,8 +36,6 @@ import androidx.compose.material.icons.automirrored.filled.DriveFileMove
 import androidx.compose.material.icons.automirrored.filled.InsertDriveFile
 import androidx.compose.material.icons.filled.Android
 import androidx.compose.material.icons.filled.AudioFile
-import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.RestoreFromTrash
@@ -33,7 +44,6 @@ import androidx.compose.material.icons.filled.StarOutline
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.Error
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.FolderZip
 import androidx.compose.material.icons.filled.Image
@@ -41,19 +51,15 @@ import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.PlayCircle
-import androidx.compose.material.icons.filled.Upload
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -141,36 +147,49 @@ private fun subtitle(item: DriveItem) = (if (item.starred) "★ " else "") + whe
     is DriveItem.File -> "${formatSize(item.file.size)} · ${formatDate(item.file.createdAt)}"
 }
 
+/** A file or folder as a card in a group, like the songs in the music library. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun DriveListRow(item: DriveItem, onClick: () -> Unit, onMore: () -> Unit, onLongClick: () -> Unit = onMore) {
-    ListItem(
-        modifier = Modifier.combinedClickable(onClick = onClick, onLongClick = onLongClick),
-        leadingContent = {
-            val m = Modifier.size(44.dp).clip(RoundedCornerShape(12.dp))
-            when (item) {
-                is DriveItem.Folder -> FolderVisual(m)
-                is DriveItem.File -> FileVisual(item.file, m)
+fun DriveRow(item: DriveItem, compact: Boolean, first: Boolean, last: Boolean, selected: Boolean, onClick: () -> Unit, onMore: () -> Unit, onLongClick: () -> Unit) {
+    val c = MaterialTheme.colorScheme
+    val bg by animateColorAsState(if (selected) c.primaryContainer else c.surfaceContainer)
+    val fg = if (selected) c.onPrimaryContainer else c.onSurface
+    val sub = if (selected) c.onPrimaryContainer else c.onSurfaceVariant
+    val size = if (compact) 30.dp else 48.dp
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 1.5.dp).clip(groupShape(first, last, selected)).background(bg)
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick).padding(start = 10.dp, end = 2.dp, top = if (compact) 0.dp else 7.dp, bottom = if (compact) 0.dp else 7.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        // Folders are cookies; files (pictures of them, too) rounder squares.
+        when {
+            selected -> Box(Modifier.size(size).clip(MaterialShapes.Cookie9Sided.toShape()).background(c.primary), contentAlignment = Alignment.Center) {
+                Icon(Icons.Default.Check, "Selected", Modifier.size(size / 2), tint = c.onPrimary)
             }
-        },
-        headlineContent = { Text(item.name, maxLines = 1, overflow = TextOverflow.MiddleEllipsis) },
-        supportingContent = { Text(subtitle(item), maxLines = 1) },
-        trailingContent = {
-            IconButton(onClick = onMore) { Icon(Icons.Default.MoreVert, "More options") }
-        },
-        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-    )
+            item is DriveItem.Folder -> FolderVisual(Modifier.size(size).clip(MaterialShapes.Cookie6Sided.toShape()), if (compact) 18 else 24)
+            item is DriveItem.File -> FileVisual(item.file, Modifier.size(size).clip(if (item.file.thumbRemoteId != null) RoundedCornerShape(if (compact) 8.dp else 14.dp) else MaterialShapes.Cookie4Sided.toShape()), if (compact) 18 else 24)
+        }
+        Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+            Text(item.name, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, color = fg, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
+            if (!compact) Text(subtitle(item), style = MaterialTheme.typography.bodyMedium, color = sub, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        if (compact && item is DriveItem.File) Text(formatSize(item.file.size), style = MaterialTheme.typography.bodySmall, color = sub)
+        IconButton(onMore, IconButtonDefaults.shapes()) { Icon(Icons.Default.MoreVert, "More options", tint = sub) }
+    }
 }
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun DriveGridCell(item: DriveItem, onClick: () -> Unit, onMore: () -> Unit, onLongClick: () -> Unit = onMore) {
-    OutlinedCard(
-        shape = RoundedCornerShape(16.dp),
+    val source = remember { MutableInteractionSource() }
+    Card(
+        shape = RoundedCornerShape(28.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
-            .combinedClickable(onClick = onClick, onLongClick = onLongClick),
+            .bouncy(source)
+            .clip(RoundedCornerShape(28.dp))
+            .combinedClickable(source, ripple(), onClick = onClick, onLongClick = onLongClick),
     ) {
         val visual = Modifier.fillMaxWidth().aspectRatio(1.25f)
         when (item) {
@@ -303,7 +322,7 @@ fun MoveDialog(
     val byId = remember(folders) { folders.associateBy { it.id } }
     val children = remember(folders, location) {
         folders.filter { it.parentId == location && it.id !in exclude }
-            .sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.name })
+            .sortedWith(compareBy(io.github.chibisueru.telegramdrive.shared.NaturalOrder) { it.name })
     }
     val current = location?.let { byId[it] }
     AlertDialog(
@@ -342,37 +361,6 @@ fun MoveDialog(
         confirmButton = { TextButton(onClick = { onMove(location) }) { Text(confirmLabel) } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
-}
-
-/** A dense one-line row: icon, name, size. */
-@OptIn(ExperimentalFoundationApi::class)
-@Composable
-fun DriveCompactRow(item: DriveItem, onClick: () -> Unit, onMore: () -> Unit, onLongClick: () -> Unit = onMore) {
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
-            .padding(start = 16.dp, end = 4.dp)
-            .heightIn(min = 48.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        val m = Modifier.size(28.dp).clip(RoundedCornerShape(8.dp))
-        when (item) {
-            is DriveItem.Folder -> FolderVisual(m, 18)
-            is DriveItem.File -> FileVisual(item.file, m, 18)
-        }
-        Text(
-            item.name,
-            style = MaterialTheme.typography.bodyLarge,
-            maxLines = 1,
-            overflow = TextOverflow.MiddleEllipsis,
-            modifier = Modifier.weight(1f).padding(horizontal = 16.dp),
-        )
-        if (item is DriveItem.File) {
-            Text(formatSize(item.file.size), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        IconButton(onClick = onMore) { Icon(Icons.Default.MoreVert, "More options") }
-    }
 }
 
 /** A square, text-free tile for the photo-wall style gallery view. */
