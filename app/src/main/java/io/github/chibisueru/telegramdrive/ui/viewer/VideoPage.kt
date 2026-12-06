@@ -48,6 +48,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.LifecycleResumeEffect
@@ -122,6 +123,13 @@ fun VideoPage(
         }
         player.addListener(listener)
         onDispose { player.removeListener(listener) }
+    }
+    // Keep the screen on while the video plays (or is buffering to keep playing); paused, it may sleep.
+    val view = LocalView.current
+    val keepOn = playing || (buffering && player.playWhenReady)
+    DisposableEffect(view, keepOn) {
+        view.keepScreenOn = keepOn
+        onDispose { view.keepScreenOn = false }
     }
     LaunchedEffect(player) {
         while (true) {

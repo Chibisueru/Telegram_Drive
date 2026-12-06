@@ -3,7 +3,7 @@
 # `./gradlew :desktop:createDistributable`, which CI tars up as TelegramDrive-linux-x64.tar.gz.
 pkgname=telegram-drive
 pkgver=2.0.0
-pkgrel=1
+pkgrel=2
 pkgdesc="Cloud drive that stores your files in your own Telegram account"
 arch=('x86_64')
 url="https://github.com/Chibisueru/Telegram_Drive"

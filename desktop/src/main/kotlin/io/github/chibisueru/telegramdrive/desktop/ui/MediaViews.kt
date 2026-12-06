@@ -19,6 +19,7 @@ import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
+import io.github.chibisueru.telegramdrive.desktop.background.ScreenAwake
 import io.github.chibisueru.telegramdrive.desktop.media.NO_SUBTITLES
 import io.github.chibisueru.telegramdrive.desktop.media.SubtitlePart
 import kotlinx.coroutines.launch
@@ -134,6 +135,11 @@ fun VideoPlayerView(
         }
     }
     val s by engine.state.collectAsState()
+    // Keep the screen on while the video plays; paused or ended, it may sleep as usual.
+    DisposableEffect(engine, s.playing) {
+        val awake = if (s.playing) ScreenAwake.hold("Playing a video") else null
+        onDispose { awake?.close() }
+    }
     val fullscreen = LocalFullscreen.current
     val scope = rememberCoroutineScope()
     var lastMove by remember { mutableLongStateOf(System.currentTimeMillis()) }
