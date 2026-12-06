@@ -3,6 +3,15 @@
 package io.github.chibisueru.telegramdrive.ui
 
 import io.github.chibisueru.telegramdrive.shared.music.bottomSpace
+import io.github.chibisueru.telegramdrive.shared.music.dockOnSide
+import io.github.chibisueru.telegramdrive.shared.music.sideSpace
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import io.github.chibisueru.telegramdrive.shared.music.PlayerStack
 import io.github.chibisueru.telegramdrive.shared.ui.DockItem
 import io.github.chibisueru.telegramdrive.shared.ui.FloatingDock
@@ -55,7 +64,10 @@ enum class Tab(val label: String, val selectedIcon: ImageVector, val icon: Image
     SETTINGS("Settings", Icons.Filled.Settings, Icons.Outlined.Settings),
 }
 
-/** The three main sections with a Material 3 navigation bar at the bottom. */
+/**
+ * The three main sections, with a floating dock at the bottom; on a phone held sideways the dock
+ * is a rail down the left side and the pages move over to make room.
+ */
 @Composable
 fun MainScreen(
     requestedTab: MutableStateFlow<Tab?>,
@@ -104,10 +116,14 @@ fun MainScreen(
     val wantsPlayer by openPlayer.collectAsStateWithLifecycle()
     LaunchedEffect(wantsPlayer) { if (wantsPlayer) { openPlayer.value = false; player.open() } }
     io.github.chibisueru.telegramdrive.ui.music.WithMusicUi {
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+    val side = dockOnSide(maxWidth, maxHeight)
     // The dock and the small player float: what's on the pages goes on behind them.
-    CompositionLocalProvider(LocalBottomSpace provides bottomSpace(c.musicCenter, dock = true)) {
+    CompositionLocalProvider(LocalBottomSpace provides bottomSpace(c.musicCenter, dock = true, side = side)) {
     Box(Modifier.fillMaxSize()) {
-        AnimatedContent(tab, transitionSpec = { (fadeIn() + scaleIn(spring(0.7f, 400f), initialScale = 0.94f)) togetherWith fadeOut() }, label = "tab") { current ->
+        // Sideways, the pages start right of the rail (which already keeps clear of a camera cutout there).
+        val pages = if (side) Modifier.padding(start = sideSpace()).consumeWindowInsets(WindowInsets.safeDrawing.only(WindowInsetsSides.Start)) else Modifier
+        AnimatedContent(tab, pages, transitionSpec = { (fadeIn() + scaleIn(spring(0.7f, 400f), initialScale = 0.94f)) togetherWith fadeOut() }, label = "tab") { current ->
             when (current) {
                 Tab.FILES -> BrowserScreen(onOpenFile = onOpenFile, onTransfers = { tab = Tab.TRANSFERS })
                 Tab.MUSIC -> io.github.chibisueru.telegramdrive.ui.music.MusicTab(library)
@@ -115,12 +131,13 @@ fun MainScreen(
                 Tab.SETTINGS -> SettingsScreen(holder.settings, onSignedOut = onSignedOut)
             }
         }
-        PlayerStack(c.musicCenter, player) { topCorner, modifier ->
+        PlayerStack(c.musicCenter, player, side = side) { topCorner, modifier ->
             FloatingDock(Tab.entries.filter { it != Tab.TRANSFERS }.map { t ->
                 val on = tab == t || (t == Tab.FILES && tab == Tab.TRANSFERS)
                 DockItem(t.label, if (on) t.selectedIcon else t.icon, on) { tab = t }
-            }, topCorner, modifier)
+            }, topCorner, modifier, vertical = side)
         }
+    }
     }
     }
     }

@@ -21,6 +21,8 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -197,12 +199,15 @@ internal fun Player(center: MusicCenter, s: NowPlaying, sheet: PlayerSheet, modi
                     Box(Modifier.scale(size)) { Artwork(center, s, song, side) }
                 }
             }
-            // A wide window has the cover beside the rest.
-            if (maxWidth > 920.dp && maxWidth > maxHeight) Row(
-                Modifier.fillMaxSize().padding(horizontal = 40.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(48.dp, Alignment.CenterHorizontally),
+            // A wide window, or a phone held sideways, has the cover beside the rest.
+            val short = maxHeight < 480.dp
+            if (maxWidth > maxHeight && (maxWidth > 920.dp || short)) Row(
+                Modifier.fillMaxSize().padding(horizontal = if (short) 24.dp else 40.dp), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(if (short) 32.dp else 48.dp, Alignment.CenterHorizontally),
             ) {
                 artwork(Modifier.weight(1f, fill = false).widthIn(max = 560.dp).fillMaxHeight())
-                Column(Modifier.weight(1f, fill = false).widthIn(max = 560.dp)) { PlayerControls(center, s, song) }
+                // On a short screen the controls scroll rather than get cut off.
+                Column(Modifier.weight(1f, fill = false).widthIn(max = 560.dp).verticalScroll(rememberScrollState())) { PlayerControls(center, s, song) }
             } else Column(
                 Modifier.fillMaxHeight().widthIn(max = 560.dp).fillMaxWidth().padding(horizontal = 24.dp),
                 horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,

@@ -28,6 +28,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.calculateStartPadding
+import androidx.compose.foundation.layout.calculateEndPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -78,6 +81,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import io.github.chibisueru.telegramdrive.shared.ui.ExpressiveTheme
 import io.github.chibisueru.telegramdrive.shared.ui.albumScheme
@@ -171,14 +175,32 @@ private val GAP = 6.dp
 private val ROUND = 28.dp
 private val TIGHT = 10.dp
 
-/** What the dock (if there is one) and the small player (if music plays) cover at the bottom. */
+private val RAIL = 88.dp
+/** Most the small player grows to beside the side rail. */
+private val MINI_MAX = 600.dp
+
+/**
+ * What the dock (if there is one) and the small player (if music plays) cover at the bottom.
+ * [side]: the dock is a rail at the side ([sideSpace]), so only the small player covers the bottom.
+ */
 @Composable
-fun bottomSpace(center: MusicCenter, dock: Boolean): Dp {
+fun bottomSpace(center: MusicCenter, dock: Boolean, side: Boolean = false): Dp {
     val s by center.control.now.collectAsState()
     val inset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    val space by animateDpAsState((if (dock) 8.dp + DOCK else 0.dp) + (if (s.currentId != null) GAP + MINI + (if (dock) 0.dp else 6.dp) else 0.dp))
+    val playing = s.currentId != null
+    val space by animateDpAsState(
+        if (side && dock) (if (playing) 8.dp + MINI + GAP else 0.dp)
+        else (if (dock) 8.dp + DOCK else 0.dp) + (if (playing) GAP + MINI + (if (dock) 0.dp else 6.dp) else 0.dp),
+    )
     return inset + space.coerceAtLeast(0.dp)
 }
+
+/** What the side rail covers at the start of the screen (camera cutout included). */
+@Composable
+fun sideSpace(): Dp = WindowInsets.safeDrawing.asPaddingValues().calculateStartPadding(LayoutDirection.Ltr) + 8.dp + RAIL + 8.dp
+
+/** Whether a phone is held sideways: then the dock goes down the side (see [PlayerStack]'s side). */
+fun dockOnSide(width: Dp, height: Dp) = width > height && height < 600.dp
 
 /**
  * The small player, joined to the [dock] under it, over the app: it grows into the whole player
@@ -186,7 +208,12 @@ fun bottomSpace(center: MusicCenter, dock: Boolean): Dp {
  * song, a long one stops the music. [small] false: only the whole player, as a page of its own.
  */
 @Composable
-fun PlayerStack(center: MusicCenter, sheet: PlayerSheet, small: Boolean = true, onClosed: () -> Unit = {}, dock: (@Composable (topCorner: Dp, modifier: Modifier) -> Unit)? = null) {
+fun PlayerStack(
+    center: MusicCenter, sheet: PlayerSheet, small: Boolean = true, onClosed: () -> Unit = {},
+    /** The dock is a rail down the start side and the small player floats beside it at the bottom. */
+    side: Boolean = false,
+    dock: (@Composable (topCorner: Dp, modifier: Modifier) -> Unit)? = null,
+) {
     val live by center.control.now.collectAsState()
     // What it last showed, while it goes away.
     var kept by remember { mutableStateOf(live) }
@@ -218,11 +245,28 @@ fun PlayerStack(center: MusicCenter, sheet: PlayerSheet, small: Boolean = true, 
         val fullW = constraints.maxWidth
         val fullH = constraints.maxHeight
         val inset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-        val dockSpace = if (dock != null) DOCK + 8.dp else 0.dp
+        // Sideways: the dock is a rail at the start, the small player floats on its own beside it.
+        val rail = side && dock != null
+        val safe = WindowInsets.safeDrawing.asPaddingValues()
+        val railSpace = if (rail) sideSpace() else 0.dp
+        val dockSpace = if (dock != null && !rail) DOCK + 8.dp else 0.dp
         val miniPx = with(density) { MINI.roundToPx() }
         val sidePx = with(density) { SIDE.roundToPx() }
+        // Where the small player sits across the screen.
+        val miniX: Int
+        val miniW: Int
+        if (rail) {
+            val left = with(density) { railSpace.roundToPx() }
+            val right = fullW - with(density) { (SIDE + safe.calculateEndPadding(LayoutDirection.Ltr)).roundToPx() }
+            val room = (right - left).coerceAtLeast(miniPx)
+            miniW = minOf(room, with(density) { MINI_MAX.roundToPx() })
+            miniX = left + (room - miniW) / 2
+        } else {
+            miniX = sidePx
+            miniW = fullW - 2 * sidePx
+        }
         val shown by animateFloatAsState(if (live.currentId != null && small) 1f else 0f, spring(dampingRatio = 0.8f, stiffness = 350f))
-        val restTop = if (small) fullH - with(density) { (inset + dockSpace + (if (dock != null) GAP else 6.dp)).roundToPx() } - miniPx else fullH
+        val restTop = if (small) fullH - with(density) { (inset + dockSpace + (if (rail) 8.dp else if (dock != null) GAP else 6.dp)).roundToPx() } - miniPx else fullH
         val hidden = with(density) { (inset + dockSpace + MINI + 24.dp).toPx() }
         sheet.travel = restTop.toFloat().coerceAtLeast(1f)
         sheet.pull = with(density) { PULL.toPx() }
@@ -230,12 +274,18 @@ fun PlayerStack(center: MusicCenter, sheet: PlayerSheet, small: Boolean = true, 
 
         if (dock != null) {
             val surface = MaterialTheme.colorScheme.surface
-            Box(
-                Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(inset + dockSpace + MINI + 24.dp)
+            // Fades the page out under the dock and the small player (sideways only under the player).
+            if (!rail || live.currentId != null || undo != null) Box(
+                Modifier.align(Alignment.BottomCenter).padding(start = railSpace).fillMaxWidth().height(inset + dockSpace + MINI + 24.dp)
                     .background(Brush.verticalGradient(0f to surface.copy(alpha = 0f), 0.55f to surface.copy(alpha = 0.75f), 1f to surface)),
             )
-            val corner by animateDpAsState(if (live.currentId != null || undo != null) TIGHT else ROUND, spring(dampingRatio = 0.7f, stiffness = 350f))
-            dock(
+            val corner by animateDpAsState(if (!rail && (live.currentId != null || undo != null)) TIGHT else ROUND, spring(dampingRatio = 0.7f, stiffness = 350f))
+            if (rail) dock(
+                ROUND,
+                Modifier.align(Alignment.CenterStart).padding(start = safe.calculateStartPadding(LayoutDirection.Ltr) + 8.dp).width(RAIL)
+                    // Slides off to the side while the player opens.
+                    .graphicsLayer { translationX = -sheet.expand.value.coerceIn(0f, 1f) * with(density) { (railSpace + 8.dp).toPx() } },
+            ) else dock(
                 corner.coerceAtLeast(0.dp),
                 Modifier.align(Alignment.BottomCenter).padding(start = SIDE, end = SIDE, bottom = inset + 8.dp).fillMaxWidth().height(DOCK)
                     .graphicsLayer { translationY = sheet.expand.value.coerceIn(0f, 1f) * with(density) { (DOCK + inset + 24.dp).toPx() } }
@@ -243,11 +293,11 @@ fun PlayerStack(center: MusicCenter, sheet: PlayerSheet, small: Boolean = true, 
             )
         }
 
-        val bottomCorner = if (dock != null) TIGHT else ROUND
+        val bottomCorner = if (dock != null && !rail) TIGHT else ROUND
         undo?.let { u ->
             Surface(
                 color = MaterialTheme.colorScheme.inverseSurface, contentColor = MaterialTheme.colorScheme.inverseOnSurface, shape = RoundedCornerShape(ROUND, ROUND, bottomCorner, bottomCorner),
-                modifier = Modifier.offset { androidx.compose.ui.unit.IntOffset(sidePx, restTop) }.width(with(density) { (fullW - 2 * sidePx).toDp() }).height(MINI),
+                modifier = Modifier.offset { androidx.compose.ui.unit.IntOffset(miniX, restTop) }.width(with(density) { miniW.toDp() }).height(MINI),
             ) {
                 Row(Modifier.padding(start = 20.dp, end = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text("Music stopped", Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
@@ -261,7 +311,8 @@ fun PlayerStack(center: MusicCenter, sheet: PlayerSheet, small: Boolean = true, 
             if (there) LocalMusicUi.current.backHandler(true) { scope.launch { if (sheet.queue.value > 0f) sheet.closeQueue() else sheet.close() } }
             val color by animateColorAsState(card.primaryContainer, tween(400))
             val source = remember { MutableInteractionSource() }
-            val wide = maxWidth > 620.dp
+            // (A phone held sideways keeps the phone's small player: the desktop's wants a mouse.)
+            val wide = !rail && maxWidth > 620.dp
             fun e() = sheet.expand.value.coerceIn(0f, 1f)
             ExpressiveTheme(card) {
                 CompositionLocalProvider(LocalContentColor provides card.onPrimaryContainer) {
@@ -270,10 +321,10 @@ fun PlayerStack(center: MusicCenter, sheet: PlayerSheet, small: Boolean = true, 
                             // Grows from the small player's place to the whole screen.
                             .layout { m, c ->
                                 val e = e()
-                                val w = (fullW - 2 * sidePx * (1 - e)).roundToInt()
+                                val w = (miniW + (fullW - miniW) * e).roundToInt()
                                 val h = (miniPx + (fullH - miniPx) * e).roundToInt().coerceAtLeast(1)
                                 val p = m.measure(Constraints.fixed(w, h))
-                                layout(c.maxWidth, c.maxHeight) { p.place(((fullW - w) / 2f).roundToInt(), (restTop * (1 - e)).roundToInt()) }
+                                layout(c.maxWidth, c.maxHeight) { p.place((miniX * (1 - e)).roundToInt(), (restTop * (1 - e)).roundToInt()) }
                             }
                             .graphicsLayer {
                                 val e = e()

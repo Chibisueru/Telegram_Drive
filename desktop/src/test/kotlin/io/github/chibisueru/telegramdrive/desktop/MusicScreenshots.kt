@@ -1,5 +1,7 @@
 package io.github.chibisueru.telegramdrive.desktop
 
+import androidx.compose.foundation.layout.padding
+
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Cloud
@@ -74,6 +76,14 @@ internal fun musicScreenshots(out: File) {
         PlayerStack(c, PlayerSheet(at)) { corner, m -> dock(1, corner).let { (items, r) -> io.github.chibisueru.telegramdrive.shared.ui.FloatingDock(items, r, m) } }
     }
     for (pct in listOf(0, 25, 60, 100)) shot("stack-$pct", 800, 1600, 2) { Phone(pct / 100f) }
+    // A phone held sideways (892 × 412 dp): the dock is a rail on the left, the pages move over.
+    @Composable
+    fun Sideways(at: Float, tab: LibraryTab = LibraryTab.SONGS) = androidx.compose.foundation.layout.Box {
+        androidx.compose.foundation.layout.Box(Modifier.padding(start = io.github.chibisueru.telegramdrive.shared.music.sideSpace())) { LibraryScreen(center, library(tab)) }
+        PlayerStack(center, PlayerSheet(at), side = true) { corner, m -> dock(1, corner).let { (items, r) -> io.github.chibisueru.telegramdrive.shared.ui.FloatingDock(items, r, m, vertical = true) } }
+    }
+    for (pct in listOf(0, 50, 100)) shot("side-$pct", 1784, 824, 2) { Sideways(pct / 100f) }
+    shot("side-albums", 1784, 824, 1) { Sideways(0f, LibraryTab.ALBUMS) }
     shot("stack-light", 800, 1600, 1) { Phone(0f) }
     // Covers of different colors.
     val green = FakePlatform(tracks, dirs, MusicData(listOf("m"), emptyList(), tags))
@@ -91,6 +101,7 @@ internal fun musicScreenshots(out: File) {
     shot("stack-appcolors-full", 800, 1600, 2) { Phone(1f, greenCenter) }
     p.control.stop()
     shot("stack-none", 800, 1600, 2) { Phone(0f) }
+    shot("side-none", 1784, 824, 2) { Sideways(0f) }
     shot("music-songs-wide", 1280, 800, 1) { LibraryScreen(center, library(LibraryTab.SONGS)) }
     val empty = MusicCenter(scope, FakePlatform(tracks, dirs)).also { while (!it.library.value.loaded) Thread.sleep(10) }
     shot("music-empty", 800, 1600, 1) { LibraryScreen(empty, library(LibraryTab.SONGS)) }

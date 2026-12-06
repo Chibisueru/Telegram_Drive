@@ -11,6 +11,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.selection.selectable
@@ -35,16 +37,24 @@ import androidx.compose.ui.unit.dp
 
 class DockItem(val label: String, val icon: ImageVector, val selected: Boolean, val onClick: () -> Unit)
 
-/** The phone's tabs, floating over the page. Its top is as round as [topCorner]. */
+/**
+ * The phone's tabs, floating over the page. Its top is as round as [topCorner]. [vertical]: a
+ * rail down the side of the screen, for phones held sideways.
+ */
 @Composable
-fun FloatingDock(items: List<DockItem>, topCorner: Dp, modifier: Modifier = Modifier) {
+fun FloatingDock(items: List<DockItem>, topCorner: Dp, modifier: Modifier = Modifier, vertical: Boolean = false) {
     Surface(
-        shape = RoundedCornerShape(topCorner, topCorner, 28.dp, 28.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh, shadowElevation = 6.dp,
+        shape = if (vertical) RoundedCornerShape(28.dp) else RoundedCornerShape(topCorner, topCorner, 28.dp, 28.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh, shadowElevation = 6.dp,
         modifier = modifier,
     ) {
-        Row(Modifier.fillMaxSize().padding(horizontal = 10.dp)) { items.forEach { Tab(it, Modifier.weight(1f)) } }
+        if (vertical) Column(Modifier.padding(vertical = 10.dp)) { items.forEach { Tab(it, Modifier.fillMaxWidth().height(DOCK_RAIL_ITEM)) } }
+        else Row(Modifier.fillMaxSize().padding(horizontal = 10.dp)) { items.forEach { Tab(it, Modifier.weight(1f).fillMaxHeight()) } }
     }
 }
+
+/** The height of one tab in the side rail. */
+val DOCK_RAIL_ITEM = 72.dp
 
 /** The chosen tab's pill pops up behind its icon, which grows a little. */
 @Composable
@@ -55,7 +65,7 @@ private fun Tab(item: DockItem, modifier: Modifier) {
     val pill by animateFloatAsState(if (item.selected) 1f else 0f, spring(dampingRatio = 0.6f, stiffness = 450f))
     val grow by animateFloatAsState(if (item.selected) 1.12f else 1f, spring(dampingRatio = 0.45f, stiffness = 500f))
     Column(
-        modifier.fillMaxHeight().selectable(item.selected, source, indication = null, role = Role.Tab, onClick = item.onClick).bouncy(source, 0.92f),
+        modifier.selectable(item.selected, source, indication = null, role = Role.Tab, onClick = item.onClick).bouncy(source, 0.92f),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
     ) {
         Box(Modifier.size(60.dp, 32.dp), contentAlignment = Alignment.Center) {
