@@ -109,8 +109,10 @@ class NotesTest {
         s.sync()
         assertTrue(s.note(key)!!.dirty)
         assertNotNull(s.state.value.error)
-        // It's in the file too: a restart keeps it.
-        Thread.sleep(300)
+        // It's in the file too: a restart keeps it. (Saving runs in the background; slow CI machines need a moment.)
+        val file = File(dir, "a.json")
+        val until = System.currentTimeMillis() + 5_000
+        while (System.currentTimeMillis() < until && !(file.exists() && "tomatoes" in file.readText())) Thread.sleep(50)
         val again = store()
         again.load()
         assertEquals("Garden\n- tomatoes", again.note(key)?.content)
