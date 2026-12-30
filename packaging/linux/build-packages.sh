@@ -53,7 +53,7 @@ CONTROL
     cat > "$top/SPECS/telegram-drive.spec" <<SPEC
 Name:           telegram-drive
 Version:        $version
-Release:        4
+Release:        1
 Summary:        $summary
 License:        LicenseRef-Unknown
 URL:            https://github.com/Chibisueru/Telegram_Drive
