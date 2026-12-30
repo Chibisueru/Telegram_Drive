@@ -34,6 +34,8 @@ data class Folder(
     val deletedAt: Long? = null,
     val trashedRoot: Boolean = false,
     val starred: Boolean = false,
+    /** Shared with other people (Nextcloud only; always false on Telegram). */
+    val shared: Boolean = false,
 )
 
 @Serializable

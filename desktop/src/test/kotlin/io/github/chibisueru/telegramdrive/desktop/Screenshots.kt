@@ -27,7 +27,8 @@ fun main(args: Array<String>) {
     if (configured) {
         val d = c.drive
         val photos = d.createFolder(null, "Photos")
-        d.createFolder(null, "Documents"); d.createFolder(null, "Music"); d.createFolder(photos, "2026")
+        val docs = d.createFolder(null, "Documents"); d.createFolder(null, "Music"); d.createFolder(photos, "2026")
+        c.settings.update { it.copy(pinned = listOf(docs, photos)) }
         val now = System.currentTimeMillis()
         listOf(
             "Holiday video.mp4" to 734_003_200L, "Tax return 2025.pdf" to 2_345_678L, "notes.md" to 4_096L,
@@ -61,7 +62,7 @@ fun main(args: Array<String>) {
             val scene = ImageComposeScene(1280, 720, Density(1.25f)) {
                 TgDriveTheme(0) {
                     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
-                        io.github.chibisueru.telegramdrive.desktop.ui.VideoPlayerView(c, doc, emptyList(), source = { f.path }, onToggleReady = {})
+                        io.github.chibisueru.telegramdrive.desktop.ui.VideoPlayerView(c, doc, emptyList(), source = { f.path }, onKeysReady = {})
                     }
                 }
             }
@@ -78,8 +79,8 @@ fun main(args: Array<String>) {
         shot("files-light", 1)
         shot("files-grid-dark", 2) { c.settings.update { it.copy(viewMode = ViewMode.GRID) } }
         c.settings.update { it.copy(viewMode = ViewMode.LIST) }
-        shot("files-selected-light", 1) { browser.selection = setOf("f1", "f3") }
-        browser.selection = emptySet()
+        shot("files-selected-light", 1) { browser.selection = io.github.chibisueru.telegramdrive.shared.ui.Selection(setOf("f1", "f3")) }
+        browser.selection = io.github.chibisueru.telegramdrive.shared.ui.Selection.NONE
         shot("files-folder-dark", 2) { browser.openFolder(c.drive.liveFolders().first { it.name == "Photos" }.id) }
         shot("files-trash-light", 1) { browser.openSpecial(io.github.chibisueru.telegramdrive.desktop.ui.Special.FAVORITES) }
     } else {
@@ -90,7 +91,7 @@ fun main(args: Array<String>) {
         for ((size, theme) in listOf((1280 to 800) to 1, (800 to 1600) to 2)) for (page in 0..4) {
             val scene = ImageComposeScene(size.first, size.second, Density(if (size.first < 900) 2f else 1.25f)) {
                 TgDriveTheme(theme) { Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
-                    io.github.chibisueru.telegramdrive.desktop.ui.SettingsScreen(c, io.github.chibisueru.telegramdrive.shared.ui.SettingsState().also { it.page = page }) {}
+                    io.github.chibisueru.telegramdrive.desktop.ui.SettingsScreen(c, io.github.chibisueru.telegramdrive.shared.ui.SettingsState().also { it.page = page }, onSignedOut = {})
                 } }
             }
             var t = 0L

@@ -1,5 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <paths>
-    <!-- Files TDLib downloaded, shared with other apps for "Open with" and "Share". -->
-    <cache-path name="tdlib" path="tdlib_files/" />
+    <!-- Downloaded drive files, handed to other apps for "Open with" and "Share". -->
+    <cache-path name="files" path="files/" />
+    <!-- Folders zipped for sharing. -->
+    <cache-path name="share" path="share/" />
+    <!-- Photos taken with "Take a photo", until they're uploaded. -->
+    <cache-path name="camera" path="camera/" />
 </paths>

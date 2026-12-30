@@ -34,6 +34,9 @@ import java.util.UUID
 
 const val TRASH_DAYS = 30
 
+/** Where a file's contents are in Telegram. */
+typealias StoredDocumentRef = io.github.chibisueru.telegramdrive.desktop.telegram.StoredDocument
+
 sealed interface SyncState {
     data object Idle : SyncState
     data object Syncing : SyncState
@@ -131,6 +134,56 @@ class Drive(
 
     fun liveFolders() = index.value.folders.filter { it.deletedAt == null }
     fun file(id: String) = index.value.files.firstOrNull { it.id == id }
+    fun folder(id: String) = index.value.folders.firstOrNull { it.id == id }
+
+    // ---- Paths ----
+    // Telegram has no paths; these are made from folder names ("/Notes/Work/Plan.md"), for the
+    // Markdown editor and the notes. The first live match wins when names repeat.
+
+    /** "/" for the top level, else "/A/B". */
+    fun pathOf(folderId: String?): String {
+        if (folderId == null) return "/"
+        val byId = index.value.folders.associateBy { it.id }
+        val names = ArrayList<String>()
+        var at = byId[folderId]
+        var guard = 0
+        while (at != null && guard++ < 256) { names += at.name; at = at.parentId?.let { byId[it] } }
+        return "/" + names.asReversed().joinToString("/")
+    }
+
+    fun pathOfFile(f: DriveFile): String = pathOf(f.folderId).trimEnd('/') + "/" + f.name
+
+    /** The live folder at [path]: null for the top level; throws when there's none. */
+    fun folderIdAt(path: String, create: Boolean = false): String? {
+        var parent: String? = null
+        for (name in path.split('/').filter { it.isNotEmpty() }) {
+            val found = liveFolders().firstOrNull { it.parentId == parent && it.name == name }
+            parent = found?.id ?: if (create) createFolder(parent, name) else throw java.io.FileNotFoundException(path)
+        }
+        return parent
+    }
+
+    /** The live file at [path], if any. */
+    fun fileAt(path: String): DriveFile? {
+        val folder = runCatching { folderIdAt(path.substringBeforeLast('/', "")) }.getOrElse { return null }
+        val name = path.substringAfterLast('/')
+        return index.value.files.firstOrNull { it.deletedAt == null && it.folderId == folder && it.name == name }
+    }
+
+    /** A name not taken yet in [folderId] ("x (2).mkv" if "x.mkv" is there). */
+    fun freeName(folderId: String?, name: String, alsoTaken: Collection<String> = emptyList()): String {
+        val idx = index.value
+        val taken = (idx.folders.filter { it.deletedAt == null && it.parentId == folderId }.map { it.name } +
+            idx.files.filter { it.deletedAt == null && it.folderId == folderId }.map { it.name } + alsoTaken).map { it.lowercase() }.toSet()
+        if (name.lowercase() !in taken) return name
+        val dot = name.lastIndexOf('.').takeIf { it > 0 } ?: name.length
+        var n = 2
+        while (true) {
+            val candidate = name.substring(0, dot) + " ($n)" + name.substring(dot)
+            if (candidate.lowercase() !in taken) return candidate
+            n++
+        }
+    }
 
     // ---- Changes ----
 
@@ -160,6 +213,62 @@ class Drive(
             )
         }
         return skipped
+    }
+
+    /**
+     * Copies items into [target]; a copy next to its original gets a free name ("x (2).jpg").
+     * Copies point at the same Telegram messages, so they're made at once and take no space.
+     * Folders can't go into themselves and are skipped there. Returns how many were skipped.
+     */
+    fun copy(fileIds: Collection<String>, folderIds: Collection<String>, target: String?): Int {
+        var skipped = 0
+        mutate { idx ->
+            val copyable = folderIds.filter { id -> target == null || target !in descendantsOf(id, idx.folders) }
+            skipped = folderIds.size - copyable.size
+            val now = System.currentTimeMillis()
+            val live = idx.copy(folders = idx.folders.filter { it.deletedAt == null }, files = idx.files.filter { it.deletedAt == null })
+            val newFolders = ArrayList<Folder>()
+            val newFiles = ArrayList<DriveFile>()
+            val given = HashMap<String?, MutableList<String>>()
+            fun free(parent: String?, name: String): String {
+                val taken = (live.folders.filter { it.parentId == parent }.map { it.name } + live.files.filter { it.folderId == parent }.map { it.name } +
+                    given[parent].orEmpty()).map { it.lowercase() }.toSet()
+                var out = name
+                if (out.lowercase() in taken) {
+                    val dot = name.lastIndexOf('.').takeIf { it > 0 } ?: name.length
+                    var n = 2
+                    while (true) { out = name.substring(0, dot) + " ($n)" + name.substring(dot); if (out.lowercase() !in taken) break; n++ }
+                }
+                given.getOrPut(parent) { ArrayList() } += out
+                return out
+            }
+            fun copyFolder(src: Folder, parent: String?, top: Boolean) {
+                val id = UUID.randomUUID().toString()
+                newFolders += Folder(id, parent, if (top) free(parent, src.name) else src.name, now)
+                live.folders.filter { it.parentId == src.id }.forEach { copyFolder(it, id, false) }
+                live.files.filter { it.folderId == src.id }.forEach { newFiles += it.copy(id = UUID.randomUUID().toString(), folderId = id, starred = false) }
+            }
+            live.files.filter { it.id in fileIds }.forEach {
+                newFiles += it.copy(id = UUID.randomUUID().toString(), folderId = target, name = free(target, it.name), starred = false, createdAt = now)
+            }
+            live.folders.filter { it.id in copyable }.forEach { copyFolder(it, target, true) }
+            idx.copy(folders = idx.folders + newFolders, files = idx.files + newFiles)
+        }
+        return skipped
+    }
+
+    /** The file now has new contents: a new message replaces its old one (deleted unless a copy still uses it). */
+    suspend fun replaceContent(id: String, stored: StoredDocumentRef, size: Long, name: String? = null, folderId: String? = null, moveTo: Boolean = false) {
+        val old = file(id) ?: throw java.io.FileNotFoundException(id)
+        mutate { idx ->
+            idx.copy(files = idx.files.map {
+                if (it.id != id) it else it.copy(
+                    messageId = stored.messageId, remoteId = stored.remoteId, thumbRemoteId = stored.thumbRemoteId, size = size,
+                    createdAt = System.currentTimeMillis(), name = name ?: it.name, folderId = if (moveTo) folderId else it.folderId,
+                )
+            })
+        }
+        if (index.value.files.none { it.messageId == old.messageId }) files.deleteMessages(settings.current.chatId, listOf(old.messageId))
     }
 
     fun setStarred(ids: Collection<String>, starred: Boolean) = mutate { idx ->
@@ -221,7 +330,10 @@ class Drive(
                 purged = (cur.purged + tree + doomedIds).distinct().takeLast(MAX_PURGED),
             )
         }
-        if (doomed.isNotEmpty()) files.deleteMessages(settings.current.chatId, doomed.map { it.messageId })
+        // Copies share messages: only the ones nothing points at any more go.
+        val stillUsed = index.value.files.map { it.messageId }.toSet()
+        val unused = doomed.map { it.messageId }.distinct().filter { it !in stillUsed }
+        if (unused.isNotEmpty()) files.deleteMessages(settings.current.chatId, unused)
     }
 
     suspend fun emptyTrash() {

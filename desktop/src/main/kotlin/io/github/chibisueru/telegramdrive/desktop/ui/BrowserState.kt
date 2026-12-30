@@ -12,6 +12,7 @@ import io.github.chibisueru.telegramdrive.desktop.data.SortMode
 import io.github.chibisueru.telegramdrive.desktop.data.folderSortKey
 import io.github.chibisueru.telegramdrive.desktop.data.sortFiles
 import io.github.chibisueru.telegramdrive.desktop.data.sortFolders
+import io.github.chibisueru.telegramdrive.shared.ui.Selection
 import kotlinx.coroutines.launch
 
 sealed interface DriveItem {
@@ -44,14 +45,59 @@ class BrowserState(private val c: AppContainer) {
     var special by mutableStateOf<Special?>(null)
         private set
     var query by mutableStateOf("")
-    var selection by mutableStateOf<Set<String>>(emptySet())
-    /** Anchor for shift-click range selection. */
-    var anchor by mutableStateOf<String?>(null)
+    /** What's picked, and where a Shift-click range starts. */
+    var selection by mutableStateOf(Selection.NONE)
     var message by mutableStateOf<UiMessage?>(null)
     /** The file open in the viewer, plus the files you can step through with ←/→. */
     var viewing by mutableStateOf<Pair<DriveFile, List<DriveFile>>?>(null)
+    /** A Markdown file open for writing. */
+    var editing by mutableStateOf<io.github.chibisueru.telegramdrive.shared.notes.DriveNote?>(null)
 
     val searching get() = query.isNotBlank()
+
+    /** Where you were, for Back and Forward (Alt+←/→ and the mouse's side buttons). */
+    private data class Place(val folderId: String?, val special: Special?)
+    private val back = ArrayList<Place>()
+    private val forward = ArrayList<Place>()
+    var canGoBack by mutableStateOf(false)
+        private set
+    var canGoForward by mutableStateOf(false)
+        private set
+
+    /** Folders opened up in the sidebar's tree. */
+    var expanded by mutableStateOf<Set<String>>(emptySet())
+
+    /** What's being dragged, shared by the sidebar and the folder view. */
+    val drag = DragUi()
+
+    fun isPinned(id: String) = id in c.settings.current.pinned
+    fun pin(ids: List<String>) = c.settings.update { s -> s.copy(pinned = s.pinned + ids.filter { it !in s.pinned }) }
+    fun unpin(id: String) = c.settings.update { it.copy(pinned = it.pinned - id) }
+
+    private fun leave() {
+        val here = Place(folderId, special)
+        if (back.lastOrNull() != here) back += here
+        if (back.size > 100) back.removeAt(0)
+        forward.clear()
+        updateHistory()
+    }
+
+    private fun updateHistory() { canGoBack = back.isNotEmpty(); canGoForward = forward.isNotEmpty() }
+
+    private fun go(p: Place) {
+        folderId = p.folderId; special = p.special; query = ""; selection = Selection.NONE
+        updateHistory()
+    }
+
+    fun goBack() {
+        val p = back.removeLastOrNull() ?: return
+        forward += Place(folderId, special); go(p)
+    }
+
+    fun goForward() {
+        val p = forward.removeLastOrNull() ?: return
+        back += Place(folderId, special); go(p)
+    }
 
     val sortKey: String
         get() = when {
@@ -96,17 +142,21 @@ class BrowserState(private val c: AppContainer) {
     }
 
     fun openFolder(id: String?) {
-        folderId = id; special = null; query = ""; selection = emptySet(); anchor = null
+        if (id != folderId || special != null) leave()
+        folderId = id; special = null; query = ""; selection = Selection.NONE
+        // Its place in the tree shows, opened up.
+        if (id != null) expanded = expanded + path(c.drive.index.value).map { it.id }
     }
 
     fun openSpecial(s: Special) {
         // (The open folder stays, to come back to.)
-        special = s; query = ""; selection = emptySet(); anchor = null
+        if (special != s) leave()
+        special = s; query = ""; selection = Selection.NONE
         if (s == Special.TRASH) c.scope.launch { runCatching { c.drive.purgeOldTrash() } }
     }
 
     /** Back from Favorites and such, to the folder that was open. */
-    fun showDrive() { special = null; query = ""; selection = emptySet(); anchor = null }
+    fun showDrive() { if (special != null) leave(); special = null; query = ""; selection = Selection.NONE }
 
     fun goUp(idx: DriveIndex) {
         when {
@@ -130,41 +180,92 @@ class BrowserState(private val c: AppContainer) {
             is DriveItem.Doc -> {
                 if (special == Special.TRASH) return
                 c.drive.markOpened(item.id)
-                viewing = item.file to all.filterIsInstance<DriveItem.Doc>().map { it.file }
+                if (item.file.name.substringAfterLast('.', "").lowercase() in setOf("md", "markdown") && item.file.remoteId.isNotEmpty()) editing = note(c.drive.pathOfFile(item.file))
+                else viewing = item.file to all.filterIsInstance<DriveItem.Doc>().map { it.file }
             }
         }
     }
 
+    private fun note(path: String) = io.github.chibisueru.telegramdrive.shared.notes.DriveNote(c.scope, { c.texts }, path, c.deviceName)
+
+    /** Makes "New note.md" in this folder and opens it. */
+    fun newNote() {
+        val folder = c.drive.pathOf(folderId)
+        c.scope.launch {
+            runCatching { io.github.chibisueru.telegramdrive.shared.notes.DriveNote.createIn(c.texts, folder) }
+                .onSuccess { path -> editing = note(path); runCatching { c.drive.syncNow() } }
+                .onFailure { message = UiMessage("Couldn't make the note: ${it.message}") }
+        }
+    }
+
+    /** Closes the open Markdown file, saving what's left. */
+    fun closeNote() {
+        val n = editing ?: return
+        editing = null
+        c.scope.launch { n.close(); runCatching { c.drive.syncNow() } }
+    }
+
+    /** Files, and folders as .tar.zst archives with everything in them. */
     fun download(list: List<DriveItem>) {
-        val ids = list.fileIds()
-        if (ids.isEmpty()) return
-        c.transfers.download(ids)
-        selection = emptySet()
-        message = UiMessage("Saving ${count(list.filterIsInstance<DriveItem.Doc>())} to ${c.settings.current.downloadFolder.name}. Progress is in Transfers.")
+        if (list.isEmpty()) return
+        c.transfers.download(list.fileIds(), list.folderIds())
+        selection = Selection.NONE
+        val into = c.settings.current.downloadFolder.name
+        val folders = list.filterIsInstance<DriveItem.Dir>()
+        message = UiMessage(when {
+            folders.isEmpty() -> "Saving ${count(list)} to $into."
+            list.size == 1 -> "Saving “${folders[0].name}” as ${io.github.chibisueru.telegramdrive.desktop.transfer.archiveName(folders[0].name)} to $into."
+            else -> "Saving ${count(list)} to $into (folders as ${io.github.chibisueru.telegramdrive.desktop.transfer.localArchiveFormat.extension})."
+        } + " Progress is in Transfers.")
+    }
+
+    /** Everything in [list] as one archive, named after the folder they're in ("Photos.zip"). */
+    fun downloadAsOne(list: List<DriveItem>) {
+        if (list.isEmpty()) return
+        val parents = list.map { (it as? DriveItem.Doc)?.file?.folderId ?: (it as? DriveItem.Dir)?.folder?.parentId }.distinct()
+        val parent = parents.singleOrNull()?.let { c.drive.folder(it)?.name } ?: if (parents == listOf(null)) "My Drive" else null
+        val name = io.github.chibisueru.telegramdrive.shared.ArchivePlan.name((list.singleOrNull() as? DriveItem.Dir)?.name, parent)
+        c.transfers.downloadAsOne(list.fileIds(), list.folderIds(), name)
+        selection = Selection.NONE
+        message = UiMessage("Saving ${count(list)} as ${io.github.chibisueru.telegramdrive.desktop.transfer.archiveName(name)} to ${c.settings.current.downloadFolder.name}. Progress is in Transfers.")
     }
 
     fun move(list: List<DriveItem>, target: String?) {
+        val names = count(list)
         val skipped = c.drive.move(list.fileIds(), list.folderIds(), target)
-        selection = emptySet()
-        if (skipped > 0) message = UiMessage("Can't move a folder into itself")
+        selection = Selection.NONE
+        message = if (skipped > 0) UiMessage("Can't move a folder into itself")
+        else UiMessage("Moved $names to ${target?.let { c.drive.folder(it)?.name } ?: "My Drive"}")
+    }
+
+    fun copy(list: List<DriveItem>, target: String?) {
+        val skipped = c.drive.copy(list.fileIds(), list.folderIds(), target)
+        selection = Selection.NONE
+        message = if (skipped > 0) UiMessage("Can't copy a folder into itself")
+        else UiMessage("Copying ${count(list)} to ${target?.let { c.drive.folder(it)?.name } ?: "My Drive"}")
+    }
+
+    /** Items by ID, as dragged around the window. */
+    fun itemsById(ids: Collection<String>): List<DriveItem> = ids.mapNotNull { id ->
+        c.drive.folder(id)?.let { DriveItem.Dir(it) } ?: c.drive.file(id)?.let { DriveItem.Doc(it) }
     }
 
     fun setStarred(list: List<DriveItem>, starred: Boolean) {
         c.drive.setStarred(list.map { it.id }, starred)
-        selection = emptySet()
+        selection = Selection.NONE
         message = UiMessage(if (starred) "Added ${count(list)} to Favorites" else "Removed ${count(list)} from Favorites")
     }
 
     fun trash(list: List<DriveItem>) {
         val files = list.fileIds(); val folders = list.folderIds()
         c.drive.trash(files, folders)
-        selection = emptySet()
+        selection = Selection.NONE
         message = UiMessage("Moved ${count(list)} to the trash", "Undo") { c.drive.restore(files, folders) }
     }
 
     fun restore(list: List<DriveItem>) {
         c.drive.restore(list.fileIds(), list.folderIds())
-        selection = emptySet()
+        selection = Selection.NONE
         message = UiMessage("Restored ${count(list)}")
     }
 
@@ -176,7 +277,7 @@ class BrowserState(private val c: AppContainer) {
         } catch (e: Exception) {
             message = UiMessage(e.message ?: "Couldn't delete")
         }
-        selection = emptySet()
+        selection = Selection.NONE
     }
 
     fun emptyTrash() = c.scope.launch {

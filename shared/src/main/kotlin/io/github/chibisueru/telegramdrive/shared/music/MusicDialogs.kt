@@ -80,7 +80,7 @@ fun SongSheet(center: MusicCenter, song: Song, playlist: String?, onDismiss: () 
     val library by center.library.collectAsState()
 
     if (confirmDelete || choosePlaylist) LocalMusicUi.current.backHandler(true, onDismiss)
-    if (choosePlaylist) return PlaylistDialog(center, song, onDismiss)
+    if (choosePlaylist) return PlaylistDialog(center, listOf(song), onDismiss)
     if (confirmDelete) return AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Delete this song?") },
@@ -156,10 +156,10 @@ private fun InfoLine(label: String, value: String?) {
 }
 
 @Composable
-private fun PlaylistDialog(center: MusicCenter, song: Song, onDismiss: () -> Unit) {
+internal fun PlaylistDialog(center: MusicCenter, songs: List<Song>, onDismiss: () -> Unit) {
     val library by center.library.collectAsState()
     var create by remember { mutableStateOf(false) }
-    if (create) return NameDialog("New playlist", "", "Create", onDismiss) { center.createPlaylist(it, listOf(song.id)); center.say("Added to “${it.trim()}”") }
+    if (create) return NameDialog("New playlist", "", "Create", onDismiss) { center.createPlaylist(it, songs.map { s -> s.id }.distinct()); center.say("Added to “${it.trim()}”") }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Add to playlist") },
@@ -167,7 +167,7 @@ private fun PlaylistDialog(center: MusicCenter, song: Song, onDismiss: () -> Uni
             LazyColumn(Modifier.heightIn(max = 400.dp)) {
                 item { DialogRow(Icons.Filled.Add, "New playlist") { create = true } }
                 items(sortPlaylists(library.playlists, SortChoice(LibrarySort.NAME)), key = { it.id }) { p ->
-                    DialogRow(Icons.AutoMirrored.Filled.PlaylistPlay, p.name) { center.addToPlaylist(p, song); onDismiss() }
+                    DialogRow(Icons.AutoMirrored.Filled.PlaylistPlay, p.name) { center.addToPlaylist(p, songs); onDismiss() }
                 }
             }
         },

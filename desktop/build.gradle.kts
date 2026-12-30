@@ -18,13 +18,11 @@ val hostOs = System.getProperty("os.name").lowercase()
 val hostArch = System.getProperty("os.arch").lowercase().let { if (it == "aarch64" || it == "arm64") "arm64" else "x64" }
 val tdlPlatform = when {
     "windows" in hostOs -> "windows/$hostArch"
-    "mac" in hostOs -> "macos/$hostArch"
     else -> "linux/$hostArch"
 }
 // FFmpeg (through JavaCV) plays video and music; only this OS's native build is bundled.
 val javacppPlatform = when {
     "windows" in hostOs -> "windows-x86_64"
-    "mac" in hostOs -> if (hostArch == "arm64") "macosx-arm64" else "macosx-x86_64"
     else -> if (hostArch == "arm64") "linux-arm64" else "linux-x86_64"
 }
 val javacvVersion = "1.5.14"
@@ -68,16 +66,20 @@ dependencies {
     runtimeOnly("org.slf4j:slf4j-nop:2.0.17") // (its logging goes nowhere)
     // Built-in PDF viewer.
     implementation("org.apache.pdfbox:pdfbox:3.0.8")
+    // Folder downloads: a .tar.zst of the folder.
+    implementation("org.apache.commons:commons-compress:1.28.0")
+    implementation("com.github.luben:zstd-jni:1.6.0-1")
     testImplementation(kotlin("test-junit"))
 }
 
 compose.desktop {
     application {
         mainClass = "io.github.chibisueru.telegramdrive.desktop.MainKt"
-        // The bundled runtime comes from a downloaded Temurin JDK 21 (see settings.gradle.kts).
+        // The bundled runtime is the JetBrains Runtime 25, downloaded (see settings.gradle.kts): on
+        // Wayland it can make native Wayland windows, so drag and drop with Wayland apps works.
         javaHome = javaToolchains.launcherFor {
-            languageVersion.set(JavaLanguageVersion.of(21))
-            vendor.set(JvmVendorSpec.ADOPTIUM)
+            languageVersion.set(JavaLanguageVersion.of(25))
+            vendor.set(JvmVendorSpec.JETBRAINS)
         }.get().metadata.installationPath.asFile.absolutePath
         jvmArgs += listOf(
             "-Xmx1g",
@@ -91,7 +93,7 @@ compose.desktop {
         nativeDistributions {
             // libass, when packaging/libass/build.sh has made it. Without it styled subtitles are plain text.
             appResourcesRootDir.set(layout.projectDirectory.dir("native"))
-            targetFormats(TargetFormat.Deb, TargetFormat.Rpm, TargetFormat.Msi, TargetFormat.Dmg)
+            targetFormats(TargetFormat.Deb, TargetFormat.Rpm, TargetFormat.Msi)
             packageName = "TelegramDrive"
             packageVersion = providers.gradleProperty("app.versionName").get()
             description = "Cloud drive that stores your files in your own Telegram account"
@@ -107,13 +109,6 @@ compose.desktop {
                 menuGroup = "Network;FileTransfer"
                 shortcut = true
                 rpmLicenseType = "Unspecified"
-            }
-            macOS {
-                iconFile.set(project.file("icons/icon.icns"))
-                bundleID = "io.github.chibisueru.telegramdrive"
-                dockName = "Telegram Drive"
-                appCategory = "public.app-category.productivity"
-                minimumSystemVersion = "11.0"
             }
             windows {
                 iconFile.set(project.file("icons/icon.ico"))
@@ -131,7 +126,7 @@ compose.desktop {
 }
 
 // The tests use the bundled libass too.
-val nativeDir: String = layout.projectDirectory.dir("native/" + (if ("windows" in hostOs) "windows-" else if ("mac" in hostOs) "macos-" else "linux-") + hostArch).asFile.absolutePath
+val nativeDir: String = layout.projectDirectory.dir("native/" + (if ("windows" in hostOs) "windows-" else "linux-") + hostArch).asFile.absolutePath
 tasks.test {
     // Never the user's own session and settings.
     systemProperty("tgdrive.home", layout.buildDirectory.dir("test-home").get().asFile.absolutePath)

@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -175,7 +176,9 @@ private val GAP = 6.dp
 private val ROUND = 28.dp
 private val TIGHT = 10.dp
 
-private val RAIL = 88.dp
+/** The side rail: slim, so a phone held sideways keeps most of its width for the page. */
+private val RAIL = 64.dp
+private val RAIL_GAP = 6.dp
 /** Most the small player grows to beside the side rail. */
 private val MINI_MAX = 600.dp
 
@@ -197,7 +200,7 @@ fun bottomSpace(center: MusicCenter, dock: Boolean, side: Boolean = false): Dp {
 
 /** What the side rail covers at the start of the screen (camera cutout included). */
 @Composable
-fun sideSpace(): Dp = WindowInsets.safeDrawing.asPaddingValues().calculateStartPadding(LayoutDirection.Ltr) + 8.dp + RAIL + 8.dp
+fun sideSpace(): Dp = WindowInsets.safeDrawing.asPaddingValues().calculateStartPadding(LayoutDirection.Ltr) + RAIL_GAP + RAIL + RAIL_GAP
 
 /** Whether a phone is held sideways: then the dock goes down the side (see [PlayerStack]'s side). */
 fun dockOnSide(width: Dp, height: Dp) = width > height && height < 600.dp
@@ -235,7 +238,7 @@ fun PlayerStack(
 
     // The cover's colors.
     var cover by remember { mutableStateOf<ImageBitmap?>(null) }
-    LaunchedEffect(song?.tags?.cover, s.cover, s.currentId) { cover = song?.let { center.cover(it) } ?: s.cover }
+    LaunchedEffect(song?.coverKey, s.cover, s.currentId) { cover = song?.let { center.cover(it) } ?: s.cover }
     val prefs by center.prefs.collectAsState()
     val scheme = albumScheme(cover.takeIf { prefs.coverColors })
     val card = remember(scheme) { scheme.onPlayerCard() }
@@ -282,7 +285,10 @@ fun PlayerStack(
             val corner by animateDpAsState(if (!rail && (live.currentId != null || undo != null)) TIGHT else ROUND, spring(dampingRatio = 0.7f, stiffness = 350f))
             if (rail) dock(
                 ROUND,
-                Modifier.align(Alignment.CenterStart).padding(start = safe.calculateStartPadding(LayoutDirection.Ltr) + 8.dp).width(RAIL)
+                Modifier.align(Alignment.CenterStart)
+                    // Top to bottom, the same small gap from each edge as from the side.
+                    .padding(start = safe.calculateStartPadding(LayoutDirection.Ltr) + RAIL_GAP, top = safe.calculateTopPadding() + RAIL_GAP, bottom = safe.calculateBottomPadding() + RAIL_GAP)
+                    .width(RAIL).fillMaxHeight()
                     // Slides off to the side while the player opens.
                     .graphicsLayer { translationX = -sheet.expand.value.coerceIn(0f, 1f) * with(density) { (railSpace + 8.dp).toPx() } },
             ) else dock(
@@ -424,7 +430,8 @@ private fun Modifier.skips(
 
 @Composable
 private fun RoundCover(center: MusicCenter, s: NowPlaying, song: Song?, size: Dp) {
-    val cover = s.cover
+    // The folder's cover picture wins over the one in the file.
+    val cover = s.cover.takeIf { song?.folderCover == null }
     val bg = MaterialTheme.colorScheme.secondaryContainer
     if (cover != null) Image(cover, null, Modifier.size(size).clip(CircleShape).background(bg), contentScale = ContentScale.Crop)
     else Cover(center, song, size, CircleShape, container = bg)

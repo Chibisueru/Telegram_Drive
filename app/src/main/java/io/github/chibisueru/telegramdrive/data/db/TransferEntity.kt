@@ -19,6 +19,8 @@ data class TransferEntity(
     val folderId: String? = null,
     /** Downloads: the drive file to save. */
     val fileId: String? = null,
+    /** Downloads: folders and files saved as one .zip ([name]); IDs as written by [archiveOf]. */
+    val archive: String? = null,
     val state: String = STATE_QUEUED,
     val progress: Float = 0f,
     val error: String? = null,
@@ -27,6 +29,11 @@ data class TransferEntity(
     val active get() = state == STATE_QUEUED || state == STATE_RUNNING
 
     companion object {
+        /** "folder ids|file ids", each comma-separated (IDs have no commas or bars). */
+        fun archiveOf(folderIds: List<String>, fileIds: List<String>) = folderIds.joinToString(",") + "|" + fileIds.joinToString(",")
+        fun foldersIn(archive: String) = archive.substringBefore('|').split(',').filter { it.isNotEmpty() }
+        fun filesIn(archive: String) = archive.substringAfter('|', "").split(',').filter { it.isNotEmpty() }
+
         const val STATE_QUEUED = "queued"
         const val STATE_RUNNING = "running"
         const val STATE_DONE = "done"

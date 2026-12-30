@@ -1,7 +1,11 @@
 package io.github.chibisueru.telegramdrive.ui.settings
 
+import io.github.chibisueru.telegramdrive.container
+import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.DarkMode
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.foundation.layout.windowInsetsPadding
 import io.github.chibisueru.telegramdrive.shared.ui.Choice
 import io.github.chibisueru.telegramdrive.shared.ui.SettingsState
@@ -171,7 +175,7 @@ class SettingsViewModel(private val c: AppContainer) : ViewModel() {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SettingsScreen(state: SettingsState, onSignedOut: () -> Unit) {
+fun SettingsScreen(state: SettingsState, onSignedOut: () -> Unit, onDuplicates: () -> Unit = {}) {
     val vm = appViewModel { c, _ -> SettingsViewModel(c) }
     val s by vm.settings.collectAsStateWithLifecycle()
     val total by vm.totalSize.collectAsStateWithLifecycle()
@@ -184,6 +188,7 @@ fun SettingsScreen(state: SettingsState, onSignedOut: () -> Unit) {
     if (musicFolders) MusicFoldersDialog(vm.music) { musicFolders = false }
     val library by vm.music.library.collectAsStateWithLifecycle()
     val scan by vm.music.scan.collectAsStateWithLifecycle()
+    val dupes by vm.music.duplicates.collectAsStateWithLifecycle()
 
     val context = LocalContext.current
     LaunchedEffect(Unit) { vm.events.collect { snackbar.showSnackbar(it) } }
@@ -230,6 +235,7 @@ fun SettingsScreen(state: SettingsState, onSignedOut: () -> Unit) {
                     is ScanState.Waiting -> st.reason
                     ScanState.Idle -> "Reads titles, artists and covers of new songs. Happens by itself, too."
                 }) { vm.scanMusic() },
+                SettingRow(Icons.Default.ContentCopy, "Duplicates", dupes.let { g -> if (g.isEmpty()) "No songs look like copies" else "${g.size} to look at: keep one, keep all as one, or not the same" }) { onDuplicates() },
                 SettingRow(Icons.Default.SignalCellularAlt, "Scan on mobile data", "Off: songs are only scanned on Wi-Fi. Scanning downloads a part of each song once.",
                     checked = settings.musicMobileData) { vm.setMusicMobileData(!settings.musicMobileData) },
             )),

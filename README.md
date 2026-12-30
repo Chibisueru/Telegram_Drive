@@ -1,6 +1,6 @@
 # Telegram Drive
 
-A cloud-drive app for **Android, Linux, Windows and macOS** (Material 3, Jetpack Compose / Compose
+A cloud-drive app for **Android, Linux and Windows** (Material 3, Jetpack Compose / Compose
 for Desktop) that stores your files in a private channel in your own Telegram account, so
 storage costs nothing. Phones and computers signed in to the same account share one drive.
 
@@ -29,21 +29,30 @@ storage costs nothing. Phones and computers signed in to the same account share 
   notification controls, and a mini player sits above the tabs.
 - **Photos and videos swipe together**: swipe from a photo to a video and on, in the folder's order.
 - **Share to the app**: "Share → Telegram Drive" from any app uploads files into a folder you pick.
-- **Select several items** (long-press) to download, move, favorite or delete them together.
+- **Select several items** (long-press) to download, move, copy, favorite or delete them together.
+- **Notes** (the Notes tab): notes with Markdown, categories and favorites. They're kept on the phone
+  so they work offline, and stored as `.md` files in the drive's *Notes* folder, so every device
+  has them. Any `.md` file in the drive opens in the same editor.
+- **Send to a Telegram chat**: send files, folders or a note to any of your chats, groups or
+  channels (or Saved Messages) right from the drive. They arrive as normal Telegram files.
+- **Copy** files and folders: copies point at the same Telegram message, so they're instant and
+  take no extra space.
+- **Download a folder as one .zip**, or share files and folders to other apps.
+- **Duplicate songs**: the Music tab finds songs you have more than once.
 - **Trash**: deleted items can be restored for 30 days (with an instant Undo).
 - **Camera backup**: new photos and videos from DCIM/Camera upload automatically, optionally
   only on Wi-Fi and while charging.
 - **Favorites and Recent** shortcuts at the top of My Drive.
 - Five views (list, compact list, grid, large grid, gallery) and six sort orders.
-- Material You dynamic color, light/dark theme, edge-to-edge, predictive back.
+- Material You dynamic color, or the app's own Telegram-blue look with a dark hex backdrop; light/dark theme, edge-to-edge, predictive back.
 - Requires **Android 16 (API 36) or newer**.
 
-### Desktop app (Linux, Windows and macOS)
+### Desktop app (Linux and Windows)
 
 The same drive on your computer, with the same folders, favorites and trash:
 
 - **Downloads**: `.deb` (Debian, Ubuntu, Mint…), `.rpm` (Fedora, openSUSE…),
-  `.pkg.tar.zst` (Arch, Manjaro…), a `.flatpak` (any distribution) for Windows an `.msi` installer and for macOS a `.dmg`, on the
+  `.pkg.tar.zst` (Arch, Manjaro…), a `.flatpak` (any distribution), and for Windows an `.msi` installer, on the
   [releases page](https://github.com/Chibisueru/Telegram_Drive/releases). Java is bundled;
   nothing else to install. 64-bit only. On Linux it needs glibc 2.34+ and OpenSSL 3
   (Ubuntu 22.04+, Debian 12+, Fedora 35+, current Arch).
@@ -65,16 +74,17 @@ The same drive on your computer, with the same folders, favorites and trash:
 - **Keeps working when closed**: closing the window leaves the app in the tray, so uploads,
   downloads and music go on. Click the tray icon or start the app again to bring it back; quit
   from the tray menu, *Settings* or with **Ctrl+Q**. Can be turned off in Settings.
+- **Notes, Markdown files, Send to a Telegram chat, Copy and duplicate songs**, as on Android.
+  A folder downloads as one `.tar.zst` (or `.zip`). A sidebar has the drive's places; drag a box
+  from an empty spot to select.
 - Downloads go to your Downloads folder (changeable in Settings).
-- **Colors follow your desktop**: light/dark mode and the accent color (GNOME, KDE, Windows, macOS,
+- **Colors follow your desktop**: light/dark mode and the accent color (GNOME, KDE, Windows,
   or an accent set in GTK 4's gtk.css by matugen/pywal), or the whole wallpaper palette of
   iNiR / illogical-impulse.
 - Installing on Arch from the package file: `sudo pacman -U telegram-drive-*.pkg.tar.zst`.
   On Debian/Ubuntu: `sudo apt install ./telegram-drive_*.deb`. On Fedora:
   `sudo dnf install ./telegram-drive-*.rpm`. Flatpak: `flatpak install --user telegram-drive.flatpak` (it signs
   in separately from a natively installed copy).
-- macOS 11 or newer, Apple Silicon or Intel: open the `.dmg` and drag the app to Applications. It isn't
-  notarized by Apple, so the first start is blocked: *System Settings → Privacy & Security → Open Anyway*.
 - Windows: the installer isn't code-signed, so SmartScreen warns on first run
   (*More info → Run anyway*).
 
@@ -107,13 +117,13 @@ Desktop app (`desktop/`):
 ./gradlew :desktop:run                          # run it
 ./gradlew :desktop:createDistributable          # app image (Linux packages are built from it)
 packaging/linux/build-packages.sh desktop/build/compose/binaries/main/app/TelegramDrive 2.0.0 dist
-./gradlew :desktop:packageMsi                   # on Windows; packageDmg on a Mac
+./gradlew :desktop:packageMsi                   # on Windows
 ./gradlew -PdesktopOnly=true :desktop:test      # without configuring the Android app
 packaging/libass/build.sh                       # libass, for styled subtitles (see the script; plain text without it)
 desktop/make-media-samples.sh                   # test files for the player tests (needs ffmpeg)
 ```
 
-Packages can only be built for the OS you're on (Windows installers on Windows, macOS ones on a Mac). Gradle
+Packages can only be built for the OS you're on (Windows installers on Windows). Gradle
 downloads a Temurin JDK 21 for the bundled runtime. The GitHub Actions workflow
 `.github/workflows/desktop.yml` builds all of them. The `.deb`/`.rpm` (needs `dpkg-deb` and
 `rpmbuild`) and `packaging/arch/PKGBUILD` repackage the Linux app image, with the menu entry and

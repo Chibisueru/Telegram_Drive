@@ -1,5 +1,6 @@
 package io.github.chibisueru.telegramdrive.desktop.ui
 
+import androidx.compose.ui.unit.dp
 import io.github.chibisueru.telegramdrive.shared.ui.schemeFrom
 import io.github.chibisueru.telegramdrive.shared.ui.ExpressiveTheme
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -12,43 +13,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
 
-// Same palette as the Android app (seed #1F5FBF).
-private val LightColors = lightColorScheme(
-    primary = Color(0xFF2A5EA8), onPrimary = Color.White,
-    primaryContainer = Color(0xFFD6E3FF), onPrimaryContainer = Color(0xFF001B3E),
-    secondary = Color(0xFF565F71), onSecondary = Color.White,
-    secondaryContainer = Color(0xFFDAE2F9), onSecondaryContainer = Color(0xFF131C2B),
-    tertiary = Color(0xFF705574), onTertiary = Color.White,
-    tertiaryContainer = Color(0xFFFAD8FD), onTertiaryContainer = Color(0xFF28132E),
-    background = Color(0xFFFAF9FF), onBackground = Color(0xFF1A1B20),
-    surface = Color(0xFFFAF9FF), onSurface = Color(0xFF1A1B20),
-    surfaceVariant = Color(0xFFE0E2EC), onSurfaceVariant = Color(0xFF44474E),
-    surfaceContainerLowest = Color.White, surfaceContainerLow = Color(0xFFF4F3FA),
-    surfaceContainer = Color(0xFFEEEDF4), surfaceContainerHigh = Color(0xFFE8E7EF),
-    surfaceContainerHighest = Color(0xFFE3E2E9),
-    outline = Color(0xFF74777F), outlineVariant = Color(0xFFC4C6D0),
-)
-
-private val DarkColors = darkColorScheme(
-    primary = Color(0xFFA9C7FF), onPrimary = Color(0xFF003063),
-    primaryContainer = Color(0xFF08458E), onPrimaryContainer = Color(0xFFD6E3FF),
-    secondary = Color(0xFFBEC6DC), onSecondary = Color(0xFF283141),
-    secondaryContainer = Color(0xFF3E4759), onSecondaryContainer = Color(0xFFDAE2F9),
-    tertiary = Color(0xFFDDBCE0), onTertiary = Color(0xFF3F2844),
-    tertiaryContainer = Color(0xFF573E5C), onTertiaryContainer = Color(0xFFFAD8FD),
-    background = Color(0xFF111318), onBackground = Color(0xFFE2E2E9),
-    surface = Color(0xFF111318), onSurface = Color(0xFFE2E2E9),
-    surfaceVariant = Color(0xFF44474E), onSurfaceVariant = Color(0xFFC4C6D0),
-    surfaceContainerLowest = Color(0xFF0C0E13), surfaceContainerLow = Color(0xFF1A1B20),
-    surfaceContainer = Color(0xFF1E1F25), surfaceContainerHigh = Color(0xFF282A2F),
-    surfaceContainerHighest = Color(0xFF33353A),
-    outline = Color(0xFF8E9099), outlineVariant = Color(0xFF44474E),
-)
-
 /**
  * [themeMode]: 0 follows the desktop's dark/light setting, 1 light, 2 dark.
  * [systemAccent]: build the colors from the desktop's accent color (like Material You on
- * Android); falls back to the app's own blue when the desktop doesn't have one.
+ * Android); falls back to the app's own Telegram blue when the desktop doesn't have one.
  */
 @Composable
 fun TgDriveTheme(themeMode: Int, systemAccent: Boolean = true, content: @Composable () -> Unit) {
@@ -62,9 +30,23 @@ fun TgDriveTheme(themeMode: Int, systemAccent: Boolean = true, content: @Composa
     // The desktop shell's own scheme, color for color, when it was made for the same mode.
     val palette = look.palette.takeIf { systemAccent && look.paletteDark == dark }
     val scheme = remember(accent, palette, dark) {
-        palette?.let { schemeFromPalette(it, dark) } ?: accent?.let { schemeFrom(it, dark) } ?: if (dark) DarkColors else LightColors
+        palette?.let { schemeFromPalette(it, dark) } ?: accent?.let { schemeFrom(it, dark) } ?: if (dark) io.github.chibisueru.telegramdrive.shared.ui.HexDarkColors else io.github.chibisueru.telegramdrive.shared.ui.HexLightColors
     }
-    ExpressiveTheme(scheme, content)
+    val own = scheme === io.github.chibisueru.telegramdrive.shared.ui.HexDarkColors
+    ExpressiveTheme(scheme) {
+      androidx.compose.runtime.CompositionLocalProvider(io.github.chibisueru.telegramdrive.shared.ui.LocalHexBackdrop provides own) {
+        // Right-click menus in the theme too.
+        // Scrollbars wide enough to grab, and in the theme's colors, darker under the mouse.
+        val scrollbar = androidx.compose.foundation.ScrollbarStyle(
+            minimalHeight = 48.dp, thickness = 10.dp, shape = androidx.compose.foundation.shape.RoundedCornerShape(5.dp), hoverDurationMillis = 150,
+            unhoverColor = scheme.onSurface.copy(alpha = 0.28f), hoverColor = scheme.primary.copy(alpha = 0.75f),
+        )
+        androidx.compose.runtime.CompositionLocalProvider(
+            androidx.compose.foundation.LocalContextMenuRepresentation provides ThemedContextMenu,
+            androidx.compose.foundation.LocalScrollbarStyle provides scrollbar, content = content,
+        )
+      }
+    }
 }
 
 /**

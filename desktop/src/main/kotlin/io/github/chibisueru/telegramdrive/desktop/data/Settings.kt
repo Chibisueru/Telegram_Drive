@@ -29,9 +29,13 @@ data class AppSettings(
     /** The players' volume, 0 to 1. */
     val volume: Float = 1f,
     val indexMessageId: Long = 0,
+    /** The video player's volume, 0 to 2 (above 1 boosts quiet videos). */
+    val videoVolume: Float = 1f,
     val lastSyncAt: Long = 0,
     /** When files were last opened on this computer (Recent). */
     val recent: Map<String, Long> = emptyMap(),
+    /** Folders pinned to the sidebar (folder IDs, in order). */
+    val pinned: List<String> = emptyList(),
 ) {
     val isConfigured get() = apiId != 0 && apiHash.isNotBlank() && chatId != 0L
     fun sortFor(key: String) = folderSorts[key] ?: sortMode
@@ -60,6 +64,6 @@ class SettingsStore {
 
     /** Signs out: keeps the API credentials and appearance, forgets the account and drive. */
     fun clearConnection() = update {
-        it.copy(chatId = 0, chatTitle = "", accountName = "", indexMessageId = 0, lastSyncAt = 0, recent = emptyMap())
+        it.copy(chatId = 0, chatTitle = "", accountName = "", indexMessageId = 0, lastSyncAt = 0, recent = emptyMap(), pinned = emptyList())
     }
 }

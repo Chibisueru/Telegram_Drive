@@ -87,6 +87,8 @@ interface MusicPlatform {
     suspend fun open(id: String): ByteSource
     fun trash(id: String)
     fun untrash(id: String)
+    /** Saves the songs' files on this device (the phone's Downloads, the computer's download folder). */
+    fun download(ids: List<String>) {}
     fun decode(image: ByteArray): ImageBitmap?
     /** A small JPEG of a cover picture. */
     fun shrink(image: ByteArray): ByteArray?
@@ -99,6 +101,8 @@ data class LibraryPrefs(
     val sorts: Map<String, SortChoice> = emptyMap(),
     /** The player takes its colors from the cover; otherwise it has the app's. */
     val coverColors: Boolean = true,
+    /** Duplicate groups the notice in the library was closed for; it shows again for new ones. */
+    val dupesSeen: Set<String> = emptySet(),
 )
 
 sealed interface ScanState {
@@ -128,6 +132,7 @@ class MusicCenter(private val scope: CoroutineScope, private val platform: Music
     val prefs: StateFlow<LibraryPrefs> = _prefs
     fun setSort(key: String, choice: SortChoice) = changePrefs { it.copy(sorts = it.sorts + (key to choice)) }
     fun setCoverColors(on: Boolean) = changePrefs { it.copy(coverColors = on) }
+    fun dismissDupesNotice() = changePrefs { it.copy(dupesSeen = duplicates.value.map { g -> g.key }.toSet()) }
     private fun changePrefs(change: (LibraryPrefs) -> LibraryPrefs) {
         _prefs.update(change)
         // (Whatever it is by then: two quick changes may be written in either order.)
@@ -157,18 +162,94 @@ class MusicCenter(private val scope: CoroutineScope, private val platform: Music
     }
     fun removeFromPlaylist(id: String, song: Song) = changePlaylist(id) { it.copy(songs = it.songs - song.id) }
 
+    /** Adds those not in it yet, in their order. */
+    fun addToPlaylist(p: Playlist, songs: List<Song>) {
+        if (songs.size == 1) return addToPlaylist(p, songs[0])
+        val there = data.value.playlists.firstOrNull { it.id == p.id }?.songs.orEmpty().toSet()
+        val new = songs.map { it.id }.distinct().filter { it !in there }
+        if (new.isEmpty()) { say("All already in “${p.name}”"); return }
+        changePlaylist(p.id) { it.copy(songs = it.songs + new) }
+        say("Added ${songCountText(new.size)} to “${p.name}”")
+    }
+    fun removeFromPlaylist(id: String, songs: List<Song>) {
+        val ids = songs.map { it.id }.toSet()
+        changePlaylist(id) { it.copy(songs = it.songs.filter { s -> s !in ids }) }
+    }
+
     // ---- Songs ----
 
     fun setLiked(song: Song, liked: Boolean) {
         val before = library.value.all.values.filter { it.liked }.map { it.id }
-        platform.change(sync = true) { d -> d.copy(liked = (d.liked ?: before).let { l -> if (liked) l - song.id + song.id else l - song.id }) }
+        platform.change(sync = true) { d ->
+            d.copy(
+                liked = (d.liked ?: before).let { l -> if (liked) l - song.id + song.id else l - song.fileIds.toSet() },
+                likedAt = if (liked) d.likedAt + (song.id to System.currentTimeMillis()) else d.likedAt - song.fileIds.toSet(),
+            )
+        }
+    }
+    /** Hearts for all of them (they get the same time, in their order), or takes them all away. */
+    fun setLiked(songs: List<Song>, liked: Boolean) {
+        if (songs.size == 1) return setLiked(songs[0], liked)
+        val before = library.value.all.values.filter { it.liked }.map { it.id }
+        val ids = songs.map { it.id }.distinct()
+        val every = songs.flatMap { it.fileIds }.toSet()
+        val now = System.currentTimeMillis()
+        platform.change(sync = true) { d ->
+            d.copy(
+                liked = (d.liked ?: before).let { l -> if (liked) l - ids.toSet() + ids else l - every },
+                likedAt = if (liked) d.likedAt + ids.associateWith { now } else d.likedAt - every,
+            )
+        }
+        say(if (liked) "Liked ${songCountText(ids.size)}" else "Removed ${songCountText(ids.size)} from Liked")
     }
     fun playNext(song: Song) { control.playNext(listOf(song)); say("Playing next: ${song.title}") }
     fun addToQueue(song: Song) { control.addToQueue(listOf(song)); say("Added to the queue") }
+    fun playNext(songs: List<Song>) { control.playNext(songs); say(if (songs.size == 1) "Playing next: ${songs[0].title}" else "Playing ${songCountText(songs.size)} next") }
+    fun addToQueue(songs: List<Song>) { control.addToQueue(songs); say("Added ${songCountText(songs.size)} to the queue") }
+    fun download(songs: List<Song>) { platform.download(songs.map { it.id }.distinct()); say("Saving ${songCountText(songs.size)}. Progress is in Transfers.") }
+    fun delete(songs: List<Song>) {
+        if (songs.size == 1) return delete(songs[0])
+        val ids = songs.flatMap { it.fileIds }.toSet()
+        control.now.value.queue.indices.filter { control.now.value.queue[it] in ids }.reversed().forEach { control.removeFromQueue(it) }
+        ids.forEach { platform.trash(it) }
+        say("Moved ${songCountText(ids.size)} to the trash", "Undo") { ids.forEach { platform.untrash(it) } }
+    }
+    // ---- Duplicates ----
+
+    /** Songs that look like copies, not decided yet. Worked out from the whole drive, also outside the chosen folders. */
+    val duplicates: StateFlow<List<DupeGroup>> = library.map { l -> if (!l.loaded) emptyList() else Duplicates.find(l.all.values.map { raw(l, it) }, data.value.dupes) }
+        .flowOn(Dispatchers.Default).stateIn(scope, SharingStarted.Eagerly, emptyList())
+    /** A song as its own file, without the copies kept as one with it. */
+    private fun raw(l: Library, s: Song) = if (s.copies.isEmpty()) s else s.copy(copies = emptyList())
+
+    /** Keeps [keep]; the others go to the trash (with Undo). */
+    fun keepOnly(groups: List<Pair<DupeGroup, Song>>) {
+        val gone = groups.flatMap { (g, keep) -> g.songs.filter { it.id != keep.id } }.distinctBy { it.id }
+        if (gone.isEmpty()) return
+        val ids = gone.map { it.id }.toSet()
+        control.now.value.queue.indices.filter { control.now.value.queue[it] in ids }.reversed().forEach { control.removeFromQueue(it) }
+        ids.forEach { platform.trash(it) }
+        say("Moved ${songCountText(ids.size)} to the trash", "Undo") { ids.forEach { platform.untrash(it) } }
+    }
+    fun keepAllAsOne(groups: List<DupeGroup>) {
+        if (groups.isEmpty()) return
+        platform.change(sync = true) { d -> d.copy(dupes = groups.fold(d.dupes) { acc, g -> acc.merge(g.ids) }) }
+        say(if (groups.size == 1) "Kept as one song" else "Kept ${groups.size} songs as one each", "Undo") {
+            platform.change(sync = true) { d -> d.copy(dupes = groups.fold(d.dupes) { acc, g -> acc.unmerge(g.ids) }) }
+        }
+    }
+    fun notDuplicates(group: DupeGroup) {
+        platform.change(sync = true) { d -> d.copy(dupes = d.dupes.dismiss(group.ids)) }
+        say("Won't suggest these again", "Undo") { platform.change(sync = true) { d -> d.copy(dupes = d.dupes.undismiss(group.ids)) } }
+    }
+    /** Songs kept as one: shown separately again. */
+    fun separate(song: Song) = platform.change(sync = true) { d -> d.copy(dupes = d.dupes.unmerge(song.fileIds)) }
+
+    private fun songCountText(n: Int) = if (n == 1) "1 song" else "$n songs"
     fun delete(song: Song) {
         control.now.value.queue.indices.filter { control.now.value.queue[it] == song.id }.reversed().forEach { control.removeFromQueue(it) }
-        platform.trash(song.id)
-        say("Moved “${song.title}” to the trash", "Undo") { platform.untrash(song.id) }
+        song.fileIds.forEach { platform.trash(it) }
+        say("Moved “${song.title}” to the trash", "Undo") { song.fileIds.forEach { platform.untrash(it) } }
     }
 
     // ---- Reading tags ----
@@ -292,11 +373,20 @@ class MusicCenter(private val scope: CoroutineScope, private val platform: Music
     }
 
     /** [song]'s cover if it's in memory already. */
-    fun cachedCover(song: Song): ImageBitmap? = song.tags?.cover?.let { synchronized(covers) { covers[it] } }
+    fun cachedCover(song: Song): ImageBitmap? = song.coverKey?.let { synchronized(covers) { covers[it] } }
 
-    /** [song]'s cover; read from the song again if another device scanned it. */
+    /** The cover picture of song [id] on this device (a small JPEG), if it's been loaded. */
+    fun coverFile(id: String): File? =
+        library.value.all[id]?.coverKey?.let { File(coverDir, "$it.jpg") }?.takeIf { it.isFile }
+
+    /**
+     * [song]'s cover: its folder's cover picture (cover.jpg…) if there is one, otherwise the one in
+     * the song, read from the song again if another device scanned it.
+     */
     suspend fun cover(song: Song): ImageBitmap? {
+        song.folderCover?.let { f -> folderCover(f)?.let { return it } }
         val name = song.tags?.cover ?: return null
+        synchronized(covers) { covers[name] }?.let { return it }
         cachedCover(song)?.let { return it }
         return withContext(Dispatchers.IO) {
             val file = File(coverDir, "$name.jpg")
@@ -305,6 +395,34 @@ class MusicCenter(private val scope: CoroutineScope, private val platform: Music
                 try { withTimeout(60_000) { readTags(song.id) } } catch (e: CancellationException) { throw e } catch (_: Exception) {}
                 if (!file.exists()) synchronized(noCover) { noCover += name }
             }
+            val image = runCatching { platform.decode(file.readBytes()) }.getOrNull()
+            if (image != null) synchronized(covers) { covers[name] = image }
+            image
+        }
+    }
+
+    private suspend fun folderCover(f: TrackFile): ImageBitmap? {
+        val name = FolderCovers.key(f)
+        synchronized(covers) { covers[name] }?.let { return it }
+        return withContext(Dispatchers.IO) {
+            val file = File(coverDir, "$name.jpg")
+            if (!file.exists()) coverReads.withPermit {
+                if (file.exists() || synchronized(noCover) { name in noCover } || !canRead()) return@withPermit
+                try {
+                    val source = platform.open(f.id)
+                    val bytes = withTimeout(60_000) { source.read(0, source.size.toInt()) }
+                    val small = platform.shrink(bytes)
+                    if (small != null) {
+                        val tmp = File(coverDir, "$name.${System.nanoTime()}.tmp")
+                        tmp.writeBytes(small)
+                        if (!tmp.renameTo(file)) tmp.delete()
+                    }
+                } catch (e: CancellationException) {
+                    if (e !is kotlinx.coroutines.TimeoutCancellationException) throw e
+                } catch (_: Exception) {}
+                if (!file.exists()) synchronized(noCover) { noCover += name }
+            }
+            if (!file.exists()) return@withContext null
             val image = runCatching { platform.decode(file.readBytes()) }.getOrNull()
             if (image != null) synchronized(covers) { covers[name] = image }
             image

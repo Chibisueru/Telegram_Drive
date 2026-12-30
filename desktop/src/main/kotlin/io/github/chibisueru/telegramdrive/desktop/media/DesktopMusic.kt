@@ -9,6 +9,7 @@ import io.github.chibisueru.telegramdrive.desktop.data.kindOf
 import io.github.chibisueru.telegramdrive.desktop.telegram.LoginStep
 import io.github.chibisueru.telegramdrive.desktop.telegram.get
 import io.github.chibisueru.telegramdrive.shared.music.ByteSource
+import io.github.chibisueru.telegramdrive.shared.music.FolderCovers
 import io.github.chibisueru.telegramdrive.shared.music.MusicData
 import io.github.chibisueru.telegramdrive.shared.music.MusicPlatform
 import io.github.chibisueru.telegramdrive.shared.music.TrackFile
@@ -32,7 +33,11 @@ class DesktopMusic(private val c: AppContainer) : MusicPlatform {
         idx.files.filter { it.deletedAt == null && kindOf(it.mimeType, it.name) == FileKind.AUDIO }
             .map { TrackFile(it.id, it.folderId, it.name, it.mimeType, it.size, it.createdAt, it.starred) }
     }.distinctUntilChanged()
-    override val folders = c.drive.index.map { idx -> idx.folders.filter { it.deletedAt == null }.map { TrackFolder(it.id, it.parentId, it.name) } }.distinctUntilChanged()
+    override val folders = c.drive.index.map { idx ->
+        val plain = idx.folders.filter { it.deletedAt == null }.map { TrackFolder(it.id, it.parentId, it.name) }
+        val covers = FolderCovers.pick(idx.files.filter { it.deletedAt == null }.map { TrackFile(it.id, it.folderId, it.name, it.mimeType, it.size, it.createdAt, it.starred) }, plain)
+        plain.map { it.copy(cover = covers[it.id]) }
+    }.distinctUntilChanged()
     override val data = c.drive.music
     override fun change(sync: Boolean, change: (MusicData) -> MusicData) = c.drive.changeMusic(sync, change)
     override val control get() = c.music
@@ -59,6 +64,7 @@ class DesktopMusic(private val c: AppContainer) : MusicPlatform {
 
     override fun trash(id: String) = c.drive.trash(listOf(id), emptyList())
     override fun untrash(id: String) = c.drive.restore(listOf(id), emptyList())
+    override fun download(ids: List<String>) = c.transfers.download(ids)
 
     override fun decode(image: ByteArray): ImageBitmap? = runCatching { Image.makeFromEncoded(image).toComposeImageBitmap() }.getOrNull()
 

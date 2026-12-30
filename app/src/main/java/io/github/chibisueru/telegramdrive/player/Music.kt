@@ -36,7 +36,12 @@ import kotlin.coroutines.resumeWithException
  * The app's handle on [MusicService]: starts tracks, exposes [now] for the player screen and the
  * mini player. All Media3 calls happen on the main thread.
  */
-class Music(private val context: Context, private val tagsFor: (String) -> SongTags? = { null }) : MusicControl {
+/** [coverFor]: the song's cover picture on this phone, for the notification and lock screen. */
+class Music(
+    private val context: Context,
+    private val tagsFor: (String) -> SongTags? = { null },
+    private val coverFor: (String) -> android.net.Uri? = { null },
+) : MusicControl {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var controller: MediaController? = null
     private var connecting: Job? = null
@@ -86,6 +91,8 @@ class Music(private val context: Context, private val tagsFor: (String) -> SongT
             .setMediaMetadata(
                 MediaMetadata.Builder().setDisplayTitle(name.substringBeforeLast('.'))
                     .apply { tags?.title?.let { setTitle(it) }; tags?.artist?.let { setArtist(it) }; tags?.album?.let { setAlbumTitle(it) } }
+                    // Replaces the picture inside the file (the folder's cover.jpg wins).
+                    .apply { coverFor(id)?.let { setArtworkUri(it) } }
                     .build(),
             )
             .build()

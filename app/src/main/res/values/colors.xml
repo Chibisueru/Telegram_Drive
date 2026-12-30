@@ -1,5 +1,5 @@
 <resources>
-    <color name="ic_launcher_background">#FFFFFF</color>
-    <color name="window_background_light">#FAF9FF</color>
-    <color name="window_background_dark">#111318</color>
+    <color name="ic_launcher_background">#00000000</color>
+    <color name="window_background_light">#F8F9FF</color>
+    <color name="window_background_dark">#0F1317</color>
 </resources>

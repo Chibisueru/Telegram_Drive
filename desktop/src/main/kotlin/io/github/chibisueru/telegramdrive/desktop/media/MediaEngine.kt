@@ -114,6 +114,12 @@ class MediaEngine(
     private var rebuffer = false
     private var ended = false
     private var eof = false
+    /** Each stream's last packet handed on (µs), so a read that broke off can carry on after it. */
+    private val lastPushedUs = HashMap<Int, Long>()
+    /** Reads that broke off before the end and were picked up again, in a row. */
+    private var resumes = 0
+    /** Just after picking a read up again: per stream, packets up to here were handed on already. */
+    private val skipUpTo = HashMap<Int, Long>()
     private var seekRequestUs = -1L
     private var pendingAudio: Int? = null
     private var pendingSubtitle: Int? = null
@@ -198,7 +204,8 @@ class MediaEngine(
     }
 
     /** Applied to the samples as they're decoded: heard within ~0.15 s for music. */
-    fun setVolume(v: Float) { volume = v.coerceIn(0f, 1f) }
+    /** 0 to 1, and up to [MAX_VOLUME] to boost quiet files (soft-limited so loud parts don't crackle). */
+    fun setVolume(v: Float) { volume = v.coerceIn(0f, MAX_VOLUME) }
 
     /** Switches the audio track (a stream id from [PlaybackState.audioTracks]). */
     fun selectAudioTrack(id: Int) {
@@ -357,6 +364,7 @@ class MediaEngine(
                         frames.forEach { recycle(it.bitmap) }; frames.clear()
                         cues = ArrayList()
                         eof = false; ended = false; videoDrained = false; audioDone = false
+                        lastPushedUs.clear(); skipUpTo.clear(); resumes = 0
                         startUs = seekUs
                         buffering = true; rebuffer = false
                         audioClockValid = false
@@ -369,10 +377,24 @@ class MediaEngine(
                 val r = av_read_frame(f, pkt)
                 if (r < 0) {
                     if (closed) break
-                    // End of the file, or the stream broke off: play out what's buffered.
+                    // The stream broke off well before the end (a dropped connection reads like the
+                    // end of the file): go back to where it stopped and carry on, rather than ending
+                    // the track early. Packets already handed on are skipped (see [push]).
+                    val durationUs = f.duration().takeIf { it != AV_NOPTS_VALUE } ?: 0L
+                    val readUs = lastPushedUs.values.maxOrNull() ?: -1L
+                    if (!eof && durationUs > 0 && readUs >= 0 && readUs < durationUs - 2_000_000 && resumes < 5) {
+                        resumes++
+                        Thread.sleep(400L * resumes)
+                        if (closed) break
+                        skipUpTo.clear(); skipUpTo.putAll(lastPushedUs)
+                        av_seek_frame(f, -1, readUs + startTimeUs, AVSEEK_FLAG_BACKWARD)
+                        continue
+                    }
+                    // End of the file: play out what's buffered.
                     synchronized(lock) { eof = true; lock.notifyAll() }
                     continue
                 }
+                resumes = 0
                 val si = pkt.stream_index()
                 when {
                     si == videoIndex && hasVideo -> push(videoPackets, pkt, si)
@@ -411,6 +433,12 @@ class MediaEngine(
         av_packet_move_ref(p, pkt)
         val ts = p.pts().takeIf { it != AV_NOPTS_VALUE } ?: p.dts()
         val us = if (ts == AV_NOPTS_VALUE) -1 else toUs(ts, streams[si]) - startTimeUs
+        // After picking a broken-off read up again: what was already handed on isn't played twice.
+        skipUpTo[si]?.let { upTo ->
+            if (us in 0..upTo) { av_packet_free(p); return }
+            skipUpTo.remove(si)
+        }
+        if (us >= 0 && us > (lastPushedUs[si] ?: -1L)) lastPushedUs[si] = us
         synchronized(lock) { q.add(p, us); lock.notifyAll() }
     }
 
@@ -600,11 +628,13 @@ class MediaEngine(
                     if (bytes.size < len) bytes = ByteArray(len)
                     outBuf.position(0).get(bytes, 0, len)
                     val v = volume
-                    if (v < 0.999f) {
+                    if (v < 0.999f || v > 1.001f) {
                         // Volume in software: works on every sound system and applies right away.
                         val gain = v * v // perceptual curve: the slider's middle sounds like half as loud
+                        val boost = v > 1f
                         for (i in 0 until len step 2) {
-                            val s = ((bytes[i].toInt() and 0xFF) or (bytes[i + 1].toInt() shl 8)) * gain
+                            var s = ((bytes[i].toInt() and 0xFF) or (bytes[i + 1].toInt() shl 8)) * gain
+                            if (boost) s = softLimit(s)
                             val si = s.toInt().coerceIn(-32768, 32767)
                             bytes[i] = si.toByte(); bytes[i + 1] = (si shr 8).toByte()
                         }
@@ -1226,7 +1256,18 @@ class MediaEngine(
         override fun close() { closed = true }
     }
 
+    /** Boosted sound: as is up to 70 % of full scale, above that bent smoothly towards full scale instead of clipping. */
+    private fun softLimit(x: Float): Float {
+        val a = kotlin.math.abs(x)
+        if (a <= KNEE) return x
+        val bent = KNEE + (32767f - KNEE) * kotlin.math.tanh((a - KNEE) / (32767f - KNEE))
+        return if (x < 0) -bent else bent
+    }
+
     companion object {
+        /** The highest volume: 2 = 200 %. */
+        const val MAX_VOLUME = 2f
+        private const val KNEE = 32767f * 0.7f
         fun isFontFile(name: String) = name.substringAfterLast('.', "").lowercase() in setOf("ttf", "otf", "ttc", "otc")
 
         /**

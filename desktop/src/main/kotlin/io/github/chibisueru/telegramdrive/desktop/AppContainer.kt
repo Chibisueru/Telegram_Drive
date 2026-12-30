@@ -29,12 +29,28 @@ class AppContainer {
     /** The music library. */
     val musicCenter = io.github.chibisueru.telegramdrive.shared.music.MusicCenter(scope, io.github.chibisueru.telegramdrive.desktop.media.DesktopMusic(this))
 
+    /** This computer's name, put after a kept copy of a note ("Plan (from Laptop)"). */
+    val deviceName: String = runCatching { java.net.InetAddress.getLocalHost().hostName }.getOrNull()?.substringBefore('.')?.ifBlank { null } ?: "this computer"
+    /** Signed in, with a drive channel: the drive can be read and written. */
+    val online: Boolean get() = settings.current.isConfigured && telegram.step.value is LoginStep.Ready
+    /** Markdown files in the drive, for the editor. */
+    val texts = io.github.chibisueru.telegramdrive.desktop.telegram.DriveTexts(drive, files, settings)
+    /** Sends drive files to other Telegram chats. */
+    val send = io.github.chibisueru.telegramdrive.desktop.telegram.DriveSend(telegram, drive, settings)
+    private val notesApi = io.github.chibisueru.telegramdrive.desktop.telegram.DriveNotesApi(drive, texts)
+    /** Notes (files in the drive's Notes folder), kept here too so they work offline. */
+    val notes = io.github.chibisueru.telegramdrive.shared.notes.NotesStore(
+        scope, java.io.File(AppDirs.data, "notes.json"),
+        api = { if (online) notesApi else null }, device = deviceName,
+    )
+
     /** The video on screen, if any: pauses when its window goes away. */
     @Volatile var video: io.github.chibisueru.telegramdrive.desktop.media.MediaEngine? = null
 
     init {
         val s = settings.current
         if (s.isConfigured) telegram.resume(s.apiId, s.apiHash)
+        scope.launch { notes.load() }
         musicCenter.start()
         scope.launch {
             var purged = false
@@ -44,6 +60,7 @@ class AppContainer {
                 if (settings.current.isConfigured) {
                     if (!purged) { purged = true; runCatching { drive.purgeOldTrash() } }
                     runCatching { drive.refreshIfChanged() }
+                    runCatching { notes.sync() }
                 }
                 delay(30_000)
             }
@@ -53,7 +70,7 @@ class AppContainer {
     /** Called when the window gets focus: check right away instead of waiting for the next minute. */
     fun refreshSoon() {
         if (settings.current.isConfigured && telegram.step.value is LoginStep.Ready) {
-            scope.launch { runCatching { drive.refreshIfChanged() } }
+            scope.launch { runCatching { drive.refreshIfChanged() }; runCatching { notes.sync() } }
         }
     }
 }

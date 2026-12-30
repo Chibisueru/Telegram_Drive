@@ -1,5 +1,21 @@
 package io.github.chibisueru.telegramdrive.desktop
 
+import androidx.compose.material.icons.automirrored.filled.StickyNote2
+import androidx.compose.material.icons.automirrored.outlined.StickyNote2
+import io.github.chibisueru.telegramdrive.desktop.ui.desktopNotesUi
+import io.github.chibisueru.telegramdrive.desktop.ui.DragLabel
+import io.github.chibisueru.telegramdrive.desktop.ui.AppSidebar
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.input.pointer.pointerHoverIcon
+import androidx.compose.ui.input.pointer.PointerIcon
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.Orientation
+import io.github.chibisueru.telegramdrive.desktop.ui.FullscreenControl
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import io.github.chibisueru.telegramdrive.shared.ui.SettingsState
 import io.github.chibisueru.telegramdrive.shared.music.bottomSpace
 import io.github.chibisueru.telegramdrive.shared.music.PlayerStack
@@ -10,7 +26,6 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -27,15 +42,12 @@ import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.filled.LibraryMusic
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.outlined.CloudUpload
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Cloud
 import androidx.compose.material.icons.outlined.LibraryMusic
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationRail
-import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.VerticalDivider
@@ -91,13 +103,6 @@ import io.github.chibisueru.telegramdrive.shared.music.PlayerSheet
 import java.awt.Dimension
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
-import java.awt.datatransfer.DataFlavor
-import java.awt.dnd.DnDConstants
-import java.awt.dnd.DropTarget
-import java.awt.dnd.DropTargetAdapter
-import java.awt.dnd.DropTargetDragEvent
-import java.awt.dnd.DropTargetDropEvent
-import java.awt.dnd.DropTargetEvent
 import java.awt.event.WindowAdapter
 import java.awt.event.WindowEvent
 import java.io.File
@@ -105,6 +110,7 @@ import java.io.File
 enum class Tab(val label: String, val selectedIcon: ImageVector, val icon: ImageVector) {
     FILES("Drive", Icons.Filled.Cloud, Icons.Outlined.Cloud),
     MUSIC("Music", Icons.Filled.LibraryMusic, Icons.Outlined.LibraryMusic),
+    NOTES("Notes", Icons.AutoMirrored.Filled.StickyNote2, Icons.AutoMirrored.Outlined.StickyNote2),
     /** Opened from the Drive tab. */
     TRANSFERS("Transfers", Icons.Filled.Download, Icons.Outlined.Download),
     SETTINGS("Settings", Icons.Filled.Settings, Icons.Outlined.Settings),
@@ -120,6 +126,8 @@ fun main(args: Array<String>) {
         println("OK   TDLib")
         kotlin.system.exitProcess(0)
     }
+    // Before anything touches AWT: it picks its toolkit once.
+    val wayland = chooseWayland()
     AppDirs.ensure()
     // Asked to come (back) on screen: by the tray icon, or by the app being started again.
     val show = Channel<Unit>(Channel.CONFLATED)
@@ -148,7 +156,6 @@ fun main(args: Array<String>) {
         val windowState = rememberWindowState(size = DpSize(1180.dp, 780.dp))
         var visible by remember { mutableStateOf(true) }
         var awtWindow by remember { mutableStateOf<java.awt.Window?>(null) }
-        var explained by remember { mutableStateOf(false) }
         val linuxTrayShown = linuxTray?.shown?.collectAsState()?.value
         // The X11 or Windows tray, where that's what there is.
         val awtTray = isTraySupported && (linuxTray == null || linuxTrayShown == false)
@@ -157,6 +164,7 @@ fun main(args: Array<String>) {
         fun showWindow() {
             visible = true
             windowState.isMinimized = false
+            (awtWindow as? java.awt.Frame)?.takeIf { wayland }?.let { it.extendedState = it.extendedState and java.awt.Frame.ICONIFIED.inv() }
             awtWindow?.run { toFront(); requestFocus() }
         }
         fun requestQuit() {
@@ -166,16 +174,15 @@ fun main(args: Array<String>) {
             if (!c.settings.current.keepRunning) return requestQuit()
             c.video?.pause()
             if (windowState.placement == WindowPlacement.Fullscreen) windowState.placement = WindowPlacement.Floating
+            if (wayland) awtWindow?.graphicsConfiguration?.device?.let { if (it.fullScreenWindow == awtWindow) it.fullScreenWindow = null }
             val inTray = awtTray || linuxTrayShown == true
             // Without a tray icon, stay in the taskbar where the desktop has one to minimize to.
-            if (!inTray && canMinimize()) { windowState.isMinimized = true; return }
-            visible = false
-            if (!explained) {
-                explained = true
-                val text = if (inTray) "Transfers and music go on. Quit from the tray icon." else "Transfers and music go on. Start the app again to see it; quit with Ctrl+Q."
-                if (awtTray) trayState.sendNotification(Notification("Telegram Drive is still running", text))
-                else linuxTray?.notify("Telegram Drive is still running", text)
+            if (!inTray && canMinimize()) {
+                if (wayland) (awtWindow as? java.awt.Frame)?.let { it.extendedState = it.extendedState or java.awt.Frame.ICONIFIED }
+                else windowState.isMinimized = true
+                return
             }
+            visible = false
         }
         LaunchedEffect(Unit) { for (x in show) showWindow() }
         LaunchedEffect(Unit) { for (x in quit) requestQuit() }
@@ -196,17 +203,55 @@ fun main(args: Array<String>) {
             },
         )
 
-        Window(
+        /** What the window shows; [fullscreen] switches it in and out of full screen. */
+        val content: @Composable (FullscreenControl) -> Unit = { fullscreen ->
+            val browser = remember { BrowserState(c) }
+            androidx.compose.runtime.CompositionLocalProvider(io.github.chibisueru.telegramdrive.desktop.ui.LocalFullscreen provides fullscreen,
+                io.github.chibisueru.telegramdrive.desktop.ui.LocalQuit provides { requestQuit() }) {
+                TgDriveTheme(settings.themeMode, settings.systemAccent) {
+                    io.github.chibisueru.telegramdrive.shared.ui.AppSurface {
+                        App(c, browser)
+                    }
+                    if (askQuit) ConfirmDialog(
+                        "Quit Telegram Drive?",
+                        "${c.transfers.activeCount} transfer(s) are still running and will be cancelled.",
+                        "Quit", { askQuit = false },
+                    ) { exitApplication() }
+                }
+            }
+        }
+        val keys = { e: androidx.compose.ui.input.key.KeyEvent ->
+            when {
+                e.type != KeyEventType.KeyDown -> false
+                e.isCtrlPressed && e.key == Key.Q -> { requestQuit(); true }
+                e.key == Key.Escape -> io.github.chibisueru.telegramdrive.desktop.ui.EscapeStack.goBack()
+                else -> false
+            }
+        }
+        fun attach(window: java.awt.Window) {
+            window.minimumSize = Dimension(820, 560)
+            awtWindow = window
+            Pickers.owner = window as? java.awt.Frame
+            window.addWindowFocusListener(object : WindowAdapter() {
+                override fun windowGainedFocus(e: WindowEvent?) {
+                    c.refreshSoon()
+                    c.scope.launch { io.github.chibisueru.telegramdrive.desktop.ui.SystemLookWatcher.refresh() }
+                }
+            })
+        }
+
+        if (wayland) WaylandWindow(
+            visible = visible,
+            undecorated = tilingDesktop,
+            icon = iconBytes?.let { runCatching { javax.imageio.ImageIO.read(it.inputStream()) }.getOrNull() },
+            onCloseRequest = { close() },
+            onPreviewKeyEvent = keys,
+            onCreated = ::attach,
+            content = content,
+        ) else Window(
             onCloseRequest = { close() },
             visible = visible,
-            onPreviewKeyEvent = { e ->
-                when {
-                    e.type != KeyEventType.KeyDown -> false
-                    e.isCtrlPressed && e.key == Key.Q -> { requestQuit(); true }
-                    e.key == Key.Escape -> io.github.chibisueru.telegramdrive.desktop.ui.EscapeStack.goBack()
-                    else -> false
-                }
-            },
+            onPreviewKeyEvent = keys,
             title = "Telegram Drive",
             icon = icon,
             state = windowState,
@@ -214,63 +259,82 @@ fun main(args: Array<String>) {
             // ignored the size they gave it, or put its own back. (They draw no title bars here either.)
             decoration = if (tilingDesktop) WindowDecoration.Undecorated(resizerThickness = 0.dp) else WindowDecoration.SystemDefault,
         ) {
-            val browser = remember { BrowserState(c) }
-            var dragging by remember { mutableStateOf(false) }
-            DisposableEffect(window) {
-                window.minimumSize = Dimension(820, 560)
-                awtWindow = window
-                Pickers.owner = window
-                val focusListener = object : WindowAdapter() {
-                    override fun windowGainedFocus(e: WindowEvent?) {
-                        c.refreshSoon()
-                        c.scope.launch { io.github.chibisueru.telegramdrive.desktop.ui.SystemLookWatcher.refresh() }
-                    }
-                }
-                window.addWindowFocusListener(focusListener)
-                // Drop files or folders from the file manager onto the window to upload them.
-                window.dropTarget = DropTarget(window, DnDConstants.ACTION_COPY, object : DropTargetAdapter() {
-                    override fun dragEnter(e: DropTargetDragEvent) {
-                        dragging = e.isDataFlavorSupported(DataFlavor.javaFileListFlavor) && c.settings.current.isConfigured
-                    }
-                    override fun dragExit(e: DropTargetEvent) { dragging = false }
-                    override fun drop(e: DropTargetDropEvent) {
-                        dragging = false
-                        if (!c.settings.current.isConfigured) { e.rejectDrop(); return }
-                        e.acceptDrop(DnDConstants.ACTION_COPY)
-                        @Suppress("UNCHECKED_CAST")
-                        val files = runCatching { e.transferable.getTransferData(DataFlavor.javaFileListFlavor) as List<File> }.getOrNull().orEmpty()
-                        e.dropComplete(files.isNotEmpty())
-                        if (files.isNotEmpty()) upload(c, browser, files)
-                    }
-                }, true)
-                onDispose { window.removeWindowFocusListener(focusListener) }
-            }
-
+            DisposableEffect(window) { attach(window); onDispose {} }
             val fullscreenControl = remember(windowState) {
-                io.github.chibisueru.telegramdrive.desktop.ui.FullscreenControl(
-                    isFullscreen = { windowState.placement == androidx.compose.ui.window.WindowPlacement.Fullscreen },
-                    set = { on ->
-                        windowState.placement = if (on) androidx.compose.ui.window.WindowPlacement.Fullscreen
-                        else androidx.compose.ui.window.WindowPlacement.Floating
-                    },
+                FullscreenControl(
+                    isFullscreen = { windowState.placement == WindowPlacement.Fullscreen },
+                    set = { on -> windowState.placement = if (on) WindowPlacement.Fullscreen else WindowPlacement.Floating },
                 )
             }
-            androidx.compose.runtime.CompositionLocalProvider(io.github.chibisueru.telegramdrive.desktop.ui.LocalFullscreen provides fullscreenControl,
-                io.github.chibisueru.telegramdrive.desktop.ui.LocalQuit provides { requestQuit() }) {
-            TgDriveTheme(settings.themeMode, settings.systemAccent) {
-                Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
-                    App(c, browser)
-                    if (dragging) DropOverlay()
-                }
-                if (askQuit) ConfirmDialog(
-                    "Quit Telegram Drive?",
-                    "${c.transfers.activeCount} transfer(s) are still running and will be cancelled.",
-                    "Quit", { askQuit = false },
-                ) { exitApplication() }
-            }
-            }
+            content(fullscreenControl)
         }
     }
+}
+
+/**
+ * On Wayland, with the JetBrains Runtime, windows are native Wayland windows, so files can be
+ * dragged in from (and out to) Wayland apps; XWayland bridges don't always pass drags on.
+ * TGDRIVE_X11=1 keeps the X11 window.
+ */
+private fun chooseWayland(): Boolean {
+    if (AppDirs.isWindows || AppDirs.isMac) return false
+    // (The JetBrains Runtime sets it to XToolkit by default, so only an explicit Wayland choice counts.)
+    val wayland = System.getProperty("awt.toolkit.name") == "WLToolkit" ||
+        !System.getenv("WAYLAND_DISPLAY").isNullOrBlank() && System.getenv("TGDRIVE_X11") != "1" &&
+        runCatching { Class.forName("sun.awt.wl.WLToolkit", false, ClassLoader.getSystemClassLoader()) }.isSuccess
+    if (wayland) {
+        System.setProperty("awt.toolkit.name", "WLToolkit")
+        // Matches telegram-drive.desktop, for the dock's icon and name (like WM_CLASS on X11).
+        if (System.getProperty("awt.app.id") == null) System.setProperty("awt.app.id", "telegram-drive")
+    }
+    return wayland
+}
+
+/**
+ * The window on Wayland: a Swing frame with Compose drawing through Swing, as Compose's own
+ * window needs X11 to draw into.
+ */
+@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
+@Composable
+private fun WaylandWindow(
+    visible: Boolean,
+    undecorated: Boolean,
+    icon: java.awt.Image?,
+    onCloseRequest: () -> Unit,
+    onPreviewKeyEvent: (androidx.compose.ui.input.key.KeyEvent) -> Boolean,
+    onCreated: (java.awt.Window) -> Unit,
+    content: @Composable (FullscreenControl) -> Unit,
+) {
+    val latestContent by androidx.compose.runtime.rememberUpdatedState(content)
+    val latestKeys by androidx.compose.runtime.rememberUpdatedState(onPreviewKeyEvent)
+    val latestClose by androidx.compose.runtime.rememberUpdatedState(onCloseRequest)
+    androidx.compose.ui.window.AwtWindow(
+        visible = visible,
+        create = {
+            javax.swing.JFrame("Telegram Drive").apply {
+                val frame = this
+                defaultCloseOperation = javax.swing.WindowConstants.DO_NOTHING_ON_CLOSE
+                isUndecorated = undecorated
+                icon?.let { iconImage = it }
+                setSize(1180, 780)
+                addWindowListener(object : WindowAdapter() {
+                    override fun windowClosing(e: WindowEvent?) = latestClose()
+                })
+                var full by mutableStateOf(false)
+                val fullscreen = FullscreenControl(
+                    isFullscreen = { full },
+                    set = { on -> full = on; frame.graphicsConfiguration?.device?.fullScreenWindow = if (on) frame else null },
+                )
+                val panel = androidx.compose.ui.awt.ComposePanel(renderSettings = androidx.compose.ui.awt.RenderSettings.SwingGraphics())
+                panel.setContent {
+                    androidx.compose.foundation.layout.Box(Modifier.fillMaxSize().onPreviewKeyEvent { latestKeys(it) }) { latestContent(fullscreen) }
+                }
+                contentPane.add(panel)
+                onCreated(frame)
+            }
+        },
+        dispose = { it.dispose() },
+    )
 }
 
 @Composable
@@ -284,33 +348,37 @@ internal fun App(c: AppContainer, browser: BrowserState) {
     }
     var tab by remember { mutableStateOf(Tab.FILES) }
     val library = remember { LibraryState() }
+    val notesState = remember { io.github.chibisueru.telegramdrive.shared.notes.NotesState() }
     val settingsState = remember { SettingsState() }
     val player = remember { PlayerSheet() }
+    var sidebarWidth by remember { mutableStateOf(250.dp) }
+    /** Where the app sits in the window, for the label that follows a drag. */
+    var origin by remember { mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
 
     CompositionLocalProvider(LocalMusicUi provides desktopMusicUi) {
-    Box(Modifier.fillMaxSize()) {
-    Column(Modifier.fillMaxSize().padding(bottom = bottomSpace(c.musicCenter, dock = false))) {
+    // The pages go on behind the small player, so only its bubble shows; their lists leave room
+    // at the end (LocalBottomSpace) to scroll out from under it.
+    CompositionLocalProvider(io.github.chibisueru.telegramdrive.shared.music.LocalBottomSpace provides bottomSpace(c.musicCenter, dock = false)) {
+    Box(Modifier.fillMaxSize().onGloballyPositioned { origin = it.positionInRoot() }) {
+    Column(Modifier.fillMaxSize()) {
     Box(Modifier.weight(1f).fillMaxWidth()) {
         Row(Modifier.fillMaxSize()) {
-            NavigationRail(containerColor = MaterialTheme.colorScheme.surfaceContainer, modifier = Modifier.fillMaxHeight()) {
-                Spacer(Modifier.size(12.dp))
-                Tab.entries.filter { it != Tab.TRANSFERS }.forEach { t ->
-                    NavigationRailItem(
-                        selected = tab == t || (t == Tab.FILES && tab == Tab.TRANSFERS),
-                        onClick = { tab = t },
-                        icon = {
-                            Icon(if (tab == t) t.selectedIcon else t.icon, t.label)
-                        },
-                        label = { Text(t.label) },
-                        modifier = Modifier.padding(vertical = 4.dp),
-                    )
-                }
-            }
-            VerticalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            // One sidebar for the whole window: the tabs, pinned folders and the drive. Drag its edge to resize it.
+            AppSidebar(c, browser, tab, onTab = { tab = it }, Modifier.width(sidebarWidth).fillMaxHeight())
+            val density = LocalDensity.current
+            Box(
+                Modifier.width(7.dp).fillMaxHeight()
+                    .pointerHoverIcon(PointerIcon(java.awt.Cursor(java.awt.Cursor.E_RESIZE_CURSOR)))
+                    .draggable(rememberDraggableState { d ->
+                        sidebarWidth = (sidebarWidth + with(density) { d.toDp() }).coerceIn(190.dp, 460.dp)
+                    }, Orientation.Horizontal),
+                contentAlignment = Alignment.Center,
+            ) { VerticalDivider(color = MaterialTheme.colorScheme.outlineVariant) }
             AnimatedContent(tab, transitionSpec = { (fadeIn() + scaleIn(spring(0.7f, 400f), initialScale = 0.94f)) togetherWith fadeOut() }, modifier = Modifier.weight(1f)) { current ->
                 when (current) {
                     Tab.FILES -> BrowserScreen(c, browser, onTransfers = { tab = Tab.TRANSFERS })
                     Tab.MUSIC -> LibraryScreen(c.musicCenter, library)
+                    Tab.NOTES -> io.github.chibisueru.telegramdrive.shared.notes.NotesScreen(c.notes, remember { desktopNotesUi(c) }, notesState)
                     Tab.TRANSFERS -> {
                         desktopMusicUi.backHandler(true) { tab = Tab.FILES }
                         TransfersScreen(c, onBack = { tab = Tab.FILES })
@@ -318,9 +386,14 @@ internal fun App(c: AppContainer, browser: BrowserState) {
                     Tab.SETTINGS -> SettingsScreen(
                         c, settingsState,
                         onSignedOut = { tab = Tab.FILES; connected = false },
+                        onDuplicates = { library.pages = emptyList(); library.open(io.github.chibisueru.telegramdrive.shared.music.LibraryPage.DuplicatesPage); tab = Tab.MUSIC },
                     )
                 }
             }
+        }
+        browser.editing?.let { note ->
+            desktopMusicUi.backHandler(true) { browser.closeNote() }
+            io.github.chibisueru.telegramdrive.shared.notes.DriveNoteScreen(note, wide = true, onClose = { browser.closeNote() })
         }
         browser.viewing?.let { (file, siblings) ->
             Viewer(
@@ -334,23 +407,11 @@ internal fun App(c: AppContainer, browser: BrowserState) {
         }
     }
     }
+    DragLabel(browser.drag, origin)
+    }
     // Small player while music plays; click it or pull it up for the whole one.
     PlayerStack(c.musicCenter, player)
     }
-    }
-}
-
-@Composable
-private fun DropOverlay() {
-    Box(
-        Modifier.fillMaxSize().background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)).padding(16.dp)
-            .border(3.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(24.dp)),
-        contentAlignment = Alignment.Center,
-    ) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Icon(Icons.Outlined.CloudUpload, null, Modifier.size(72.dp), tint = MaterialTheme.colorScheme.primary)
-            Text("Drop to upload to the open folder", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.primary)
-        }
     }
 }
 

@@ -3,6 +3,7 @@ package io.github.chibisueru.telegramdrive.desktop.transfer
 import dev.g000sha256.tdl.dto.InputFileLocal
 import dev.g000sha256.tdl.dto.InputThumbnail
 import io.github.chibisueru.telegramdrive.desktop.AppDirs
+import io.github.chibisueru.telegramdrive.shared.ArchiveFormat
 import io.github.chibisueru.telegramdrive.desktop.data.Drive
 import io.github.chibisueru.telegramdrive.desktop.data.DriveFile
 import io.github.chibisueru.telegramdrive.desktop.data.SettingsStore
@@ -46,9 +47,13 @@ data class Transfer(
     val fileId: String? = null,
     /** Download: where it was saved. */
     val savedTo: File? = null,
+    /** Download: drive folders and files, saved as one archive with everything inside. */
+    val archive: ArchiveJob? = null,
 ) {
     val active get() = state == TransferState.QUEUED || state == TransferState.RUNNING
 }
+
+data class ArchiveJob(val folderIds: List<String>, val fileIds: List<String>, val name: String, val format: ArchiveFormat)
 
 /** Uploads and downloads, one at a time, in the order they were added. */
 class Transfers(
@@ -74,6 +79,9 @@ class Transfers(
     }
 
     /** Queues local files for upload into [folderId]. Folders are uploaded with their structure. */
+    /** Gets a drive file onto this computer for an archive (from Telegram; tests swap it). */
+    var fetch: suspend (DriveFile, (Float) -> Unit) -> File = { f, p -> files.download(f.remoteId, priority = 8, messageId = f.messageId, onProgress = p) }
+
     fun upload(paths: List<File>, folderId: String?) {
         val items = mutableListOf<Transfer>()
         fun add(file: File, target: String?) {
@@ -89,10 +97,27 @@ class Transfers(
         enqueue(items)
     }
 
-    fun download(fileIds: List<String>) {
-        enqueue(fileIds.mapNotNull { drive.file(it) }.map {
+    fun download(fileIds: List<String>) = download(fileIds, emptyList())
+
+    /** Queues files, and folders as archives (this computer's kind) with their subfolders kept inside. */
+    fun download(fileIds: List<String>, folderIds: List<String>) {
+        val files = fileIds.mapNotNull { drive.file(it) }.filter { it.deletedAt == null }.map {
             Transfer(ids.getAndIncrement(), upload = false, name = it.name, size = it.size, fileId = it.id)
-        })
+        }
+        val folders = folderIds.mapNotNull { drive.folder(it) }.map { f -> archiveTransfer(listOf(f.id), emptyList(), f.name) }
+        enqueue(files + folders)
+    }
+
+    /** Queues one archive with all of these in it, named [name] ("Photos" → "Photos.zip"). */
+    fun downloadAsOne(fileIds: List<String>, folderIds: List<String>, name: String) =
+        enqueue(listOf(archiveTransfer(folderIds, fileIds, name)))
+
+    private fun archiveTransfer(folderIds: List<String>, fileIds: List<String>, name: String): Transfer {
+        val idx = drive.index.value
+        val tree = folderIds.flatMap { drive.descendantsOf(it, idx.folders.filter { f -> f.deletedAt == null }) }.toSet()
+        val size = idx.files.filter { it.deletedAt == null && (it.folderId in tree || it.id in fileIds) }.sumOf { it.size }
+        val job = ArchiveJob(folderIds, fileIds, name, localArchiveFormat)
+        return Transfer(ids.getAndIncrement(), upload = false, name = archiveName(name, job.format), size = size, archive = job)
     }
 
     private fun enqueue(items: List<Transfer>) {
@@ -137,7 +162,12 @@ class Transfers(
         set(t.id) { if (it.state == TransferState.QUEUED) it.copy(state = TransferState.RUNNING, progress = 0f) else it }
         val job = scope.launch(start = CoroutineStart.LAZY) {
             try {
-                val savedTo = if (t.upload) doUpload(t) else doDownload(t)
+                val savedTo = when {
+                    t.upload -> doUpload(t)
+                    t.archive != null -> DriveArchive.write(drive, fetch, t.archive.folderIds, t.archive.fileIds, t.archive.name, t.archive.format,
+                        settings.current.downloadFolder) { p -> set(t.id) { it.copy(progress = p) } }
+                    else -> doDownload(t)
+                }
                 set(t.id) { it.copy(state = TransferState.DONE, progress = 1f, savedTo = savedTo) }
             } catch (e: CancellationException) {
                 set(t.id) { it.copy(state = TransferState.CANCELLED) }

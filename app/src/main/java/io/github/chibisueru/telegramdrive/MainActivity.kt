@@ -80,7 +80,7 @@ class MainActivity : FragmentActivity() {
 
             TgDriveTheme(themeMode = s.themeMode, dynamicColor = s.dynamicColor) {
                 Box(Modifier.fillMaxSize()) {
-                    Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
+                    io.github.chibisueru.telegramdrive.shared.ui.AppSurface {
                         AppNav(
                             startConfigured = s.isConfigured,
                             sessionLost = c.telegram.sessionLost,

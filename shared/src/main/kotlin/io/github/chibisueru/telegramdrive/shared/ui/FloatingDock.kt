@@ -48,17 +48,17 @@ fun FloatingDock(items: List<DockItem>, topCorner: Dp, modifier: Modifier = Modi
         color = MaterialTheme.colorScheme.surfaceContainerHigh, shadowElevation = 6.dp,
         modifier = modifier,
     ) {
-        if (vertical) Column(Modifier.padding(vertical = 10.dp)) { items.forEach { Tab(it, Modifier.fillMaxWidth().height(DOCK_RAIL_ITEM)) } }
+        if (vertical) Column(Modifier.fillMaxSize().padding(vertical = 6.dp), verticalArrangement = Arrangement.SpaceEvenly) { items.forEach { Tab(it, Modifier.fillMaxWidth().height(DOCK_RAIL_ITEM), slim = true) } }
         else Row(Modifier.fillMaxSize().padding(horizontal = 10.dp)) { items.forEach { Tab(it, Modifier.weight(1f).fillMaxHeight()) } }
     }
 }
 
 /** The height of one tab in the side rail. */
-val DOCK_RAIL_ITEM = 72.dp
+val DOCK_RAIL_ITEM = 60.dp
 
 /** The chosen tab's pill pops up behind its icon, which grows a little. */
 @Composable
-private fun Tab(item: DockItem, modifier: Modifier) {
+private fun Tab(item: DockItem, modifier: Modifier, slim: Boolean = false) {
     val c = MaterialTheme.colorScheme
     val source = remember { MutableInteractionSource() }
     val color by animateColorAsState(if (item.selected) c.primary else c.onSurfaceVariant)
@@ -68,13 +68,13 @@ private fun Tab(item: DockItem, modifier: Modifier) {
         modifier.selectable(item.selected, source, indication = null, role = Role.Tab, onClick = item.onClick).bouncy(source, 0.92f),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
     ) {
-        Box(Modifier.size(60.dp, 32.dp), contentAlignment = Alignment.Center) {
+        Box(Modifier.size(if (slim) 48.dp else 60.dp, if (slim) 28.dp else 32.dp), contentAlignment = Alignment.Center) {
             Box(
                 Modifier.fillMaxSize().graphicsLayer { scaleX = 0.4f + 0.6f * pill; scaleY = scaleX; alpha = pill.coerceIn(0f, 1f) }
                     .background(c.secondaryContainer, CircleShape),
             )
             Icon(item.icon, null, Modifier.scale(grow), tint = color)
         }
-        Text(item.label, Modifier.padding(top = 4.dp), color = color, style = MaterialTheme.typography.labelMedium, maxLines = 1, fontWeight = if (item.selected) FontWeight.Bold else FontWeight.Medium)
+        Text(item.label, Modifier.padding(top = if (slim) 2.dp else 4.dp), color = color, style = if (slim) MaterialTheme.typography.labelSmall else MaterialTheme.typography.labelMedium, maxLines = 1, fontWeight = if (item.selected) FontWeight.Bold else FontWeight.Medium)
     }
 }

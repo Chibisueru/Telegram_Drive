@@ -24,6 +24,19 @@ import io.github.chibisueru.telegramdrive.desktop.media.NO_SUBTITLES
 import io.github.chibisueru.telegramdrive.desktop.media.SubtitlePart
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
+import androidx.compose.material3.SliderState
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.geometry.CornerRadius
+import kotlinx.coroutines.Job
+import androidx.compose.ui.unit.Dp
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.pointer.PointerIcon
+import androidx.compose.ui.input.pointer.pointerHoverIcon
+import androidx.compose.ui.input.key.Key
+import androidx.compose.runtime.key
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Image
@@ -107,8 +120,10 @@ fun clock(ms: Long): String {
 fun isSubtitleFile(name: String) = name.substringAfterLast('.', "").lowercase() in setOf("srt", "ass", "ssa", "vtt", "sub", "sup")
 
 /**
- * Built-in video player: streams the file from Telegram through FFmpeg. Controls show on mouse
- * movement; Space plays/pauses (via [onToggleReady]); double-click toggles fullscreen.
+ * Built-in video player: streams the file from Telegram through FFmpeg. Controls (and the mouse
+ * pointer) show on mouse movement. Keys (via [onKeysReady]): Space plays/pauses, ←/→ go back or on
+ * 5 seconds, ↑/↓ change the volume (up to 200 %). Double-click the left or right third of the
+ * picture to go back or on 5 seconds, the middle for fullscreen.
  * [subtitleFiles]: subtitle files in the same folder, offered in the tracks menu (one named like
  * the video loads by itself when the video has no subtitles of its own).
  */
@@ -120,15 +135,52 @@ fun VideoPlayerView(
     fontFiles: List<DriveFile> = emptyList(),
     /** Where to read the video; the screenshot tool passes a local file. */
     source: () -> String = { c.stream.urlFor(file) },
-    onToggleReady: (() -> Unit) -> Unit,
+    onKeysReady: ((Key) -> Boolean) -> Unit,
 ) {
     val engine = remember(file.id) { MediaEngine(source(), withVideo = true) }
+    var volume by remember { mutableFloatStateOf(c.settings.current.videoVolume.coerceIn(0f, MediaEngine.MAX_VOLUME)) }
+    val scope = rememberCoroutineScope()
+    var volumeSave by remember { mutableStateOf<Job?>(null) }
+    fun changeVolume(v: Float) {
+        volume = (Math.round(v.coerceIn(0f, MediaEngine.MAX_VOLUME) * 100) / 100f)
+        engine.setVolume(volume)
+        volumeSave?.cancel()
+        volumeSave = scope.launch { delay(400); c.settings.update { it.copy(videoVolume = volume) } }
+    }
+    var lastMove by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    /** A short sign in the picture ("+5 s", "Volume 120 %"), and when it was shown. */
+    var flash by remember { mutableStateOf<Pair<String, Long>?>(null) }
+    var skipSide by remember { mutableStateOf<Pair<Int, Long>?>(null) }
+    fun skip(seconds: Int) {
+        val st = engine.state.value
+        if (st.durationMs <= 0) return
+        engine.seek((st.positionMs + seconds * 1000L).coerceIn(0, st.durationMs))
+        skipSide = (if (seconds < 0) -1 else 1) to System.currentTimeMillis()
+    }
+    /** ↑/↓: to the next step of 5 % (98 % → 100 % → 105 %), so the keys always stop at 100 % before boosting. */
+    fun volumeStep(d: Int) {
+        val pct = (volume * 100).roundToInt()
+        val next = if (d > 0) (pct / 5 + 1) * 5 else ((pct + 4) / 5 - 1) * 5
+        changeVolume(next / 100f)
+        flash = "Volume ${(volume * 100).roundToInt()} %" to System.currentTimeMillis()
+        lastMove = System.currentTimeMillis()
+    }
     DisposableEffect(engine) {
         c.music.pause() // don't play over the music
-        engine.setVolume(c.music.state.value.volume)
+        engine.setVolume(volume)
         engine.play()
         c.video = engine
-        onToggleReady { engine.toggle() }
+        onKeysReady { key ->
+            when (key) {
+                Key.Spacebar -> engine.toggle()
+                Key.DirectionLeft -> skip(-5)
+                Key.DirectionRight -> skip(5)
+                Key.DirectionUp -> volumeStep(1)
+                Key.DirectionDown -> volumeStep(-1)
+                else -> return@onKeysReady false
+            }
+            true
+        }
         onDispose {
             if (c.video === engine) c.video = null
             engine.close()
@@ -141,8 +193,6 @@ fun VideoPlayerView(
         onDispose { awake?.close() }
     }
     val fullscreen = LocalFullscreen.current
-    val scope = rememberCoroutineScope()
-    var lastMove by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var controls by remember { mutableStateOf(true) }
     var menuOpen by remember { mutableStateOf(false) }
     var note by remember { mutableStateOf<String?>(null) }
@@ -173,14 +223,25 @@ fun VideoPlayerView(
         subtitleFiles.firstOrNull { it.name.lowercase().startsWith(base) }?.let { loadSubtitles(it) }
     }
     LaunchedEffect(note) { if (note != null && !note!!.startsWith("Loading")) { delay(4_000); note = null } }
+    LaunchedEffect(flash) { if (flash != null) { delay(900); flash = null } }
+    LaunchedEffect(skipSide) { if (skipSide != null) { delay(600); skipSide = null } }
 
     BoxWithConstraints(
         Modifier.fillMaxSize().background(Color.Black)
             .onPointerEvent(PointerEventType.Move) { lastMove = System.currentTimeMillis() }
+            // The pointer goes away with the controls.
+            .pointerHoverIcon(if (controls) PointerIcon.Default else HiddenPointer)
             .pointerInput(engine) {
                 detectTapGestures(
                     onTap = { engine.toggle(); lastMove = System.currentTimeMillis() },
-                    onDoubleTap = { fullscreen.set(!fullscreen.isFullscreen()) },
+                    // Like on phones: the left third goes back, the right third on; the middle is fullscreen.
+                    onDoubleTap = { at ->
+                        when {
+                            at.x < size.width / 3f -> skip(-5)
+                            at.x > size.width * 2f / 3f -> skip(5)
+                            else -> fullscreen.set(!fullscreen.isFullscreen())
+                        }
+                    },
                 )
             },
         contentAlignment = Alignment.Center,
@@ -210,6 +271,24 @@ fun VideoPlayerView(
             s.error != null -> Text("Can't play this video: ${s.error}", color = Color.White, textAlign = TextAlign.Center)
             s.buffering || (s.frame == null && s.playing) -> CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
         }
+        skipSide?.let { (side, at) ->
+            key(at) {
+                Surface(
+                    shape = CircleShape, color = Color.Black.copy(alpha = 0.55f),
+                    modifier = Modifier.align(if (side < 0) Alignment.CenterStart else Alignment.CenterEnd).padding(horizontal = 64.dp).size(96.dp),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Text(if (side < 0) "« 5 s" else "5 s »", color = Color.White, style = MaterialTheme.typography.titleMedium)
+                    }
+                }
+            }
+        }
+        flash?.let { (text, _) ->
+            Surface(shape = RoundedCornerShape(16.dp), color = Color.Black.copy(alpha = 0.6f), modifier = Modifier.align(Alignment.Center)) {
+                Text(text, color = if (volume > 1f && text.startsWith("Volume")) BoostRed else Color.White,
+                    style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp))
+            }
+        }
         note?.let {
             Surface(shape = RoundedCornerShape(12.dp), color = Color.Black.copy(alpha = 0.7f), modifier = Modifier.align(Alignment.TopCenter).padding(16.dp)) {
                 Text(it, color = Color.White, modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp))
@@ -224,7 +303,7 @@ fun VideoPlayerView(
                     Icon(if (s.playing) Icons.Filled.Pause else Icons.Filled.PlayArrow, if (s.playing) "Pause" else "Play", tint = Color.White)
                 }
                 SeekRow(s, onSeek = engine::seek, light = true, modifier = Modifier.weight(1f))
-                VolumeControl(c.music.state.collectAsState().value.volume, light = true) { v -> c.music.setVolume(v); engine.setVolume(v) }
+                VolumeControl(volume, light = true, max = MediaEngine.MAX_VOLUME, width = 170.dp) { v -> changeVolume(v); lastMove = System.currentTimeMillis() }
                 Box {
                     IconButton(onClick = { menuOpen = true }) { Icon(Icons.Filled.Subtitles, "Audio and subtitles", tint = Color.White) }
                     TracksMenu(menuOpen, s, subtitleFiles, onDismiss = { menuOpen = false; lastMove = System.currentTimeMillis() },
@@ -337,17 +416,84 @@ private fun SeekRow(s: PlaybackState, onSeek: (Long) -> Unit, light: Boolean, mo
     }
 }
 
+/**
+ * A slider track split by a gap at [split] (the volume bar's 100 %), both ends of the gap rounded.
+ * Otherwise like Material's: a gap around the thumb and a dot at the end.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun VolumeControl(volume: Float, light: Boolean, onChange: (Float) -> Unit) {
+private fun SplitTrack(state: SliderState, split: Float, active: Color, inactive: Color) {
+    Canvas(Modifier.fillMaxWidth().height(16.dp)) {
+        val w = size.width; val h = size.height
+        val range = state.valueRange
+        fun x(v: Float) = ((v - range.start) / (range.endInclusive - range.start)).coerceIn(0f, 1f) * w
+        val thumb = x(state.value)
+        val round = h / 2
+        val inside = 2.dp.toPx()
+        // The cuts in the track: around the thumb (squarish ends, as Material has) and at the split (round ends).
+        val cuts = listOf(
+            Triple(thumb - 6.dp.toPx(), thumb + 6.dp.toPx(), inside),
+            Triple(x(split) - 3.dp.toPx(), x(split) + 3.dp.toPx(), round),
+        ).sortedBy { it.first }
+        var start = 0f
+        var startRound = round
+        fun piece(l: Float, r: Float, lr: Float, rr: Float) {
+            if (r - l < 1f) return
+            val a = minOf(lr, (r - l) / 2); val b = minOf(rr, (r - l) / 2)
+            val path = Path().apply { addRoundRect(RoundRect(l, 0f, r, h, CornerRadius(a), CornerRadius(b), CornerRadius(b), CornerRadius(a))) }
+            drawPath(path, if (l < thumb) active else inactive)
+        }
+        for ((a, b, r) in cuts) {
+            if (a > start) piece(start, a, startRound, r)
+            if (b > start) { start = b; startRound = r }
+        }
+        if (w > start) piece(start, w, startRound, round)
+        if (w - thumb > 6.dp.toPx() + h) drawCircle(active, 2.dp.toPx(), Offset(w - round, h / 2))
+    }
+}
+
+/** Boosted volume (above 100 %). */
+private val BoostRed = Color(0xFFFF5252)
+
+/** A pointer that can't be seen: the video player's while its controls are hidden. */
+private val HiddenPointer by lazy {
+    runCatching {
+        PointerIcon(
+            java.awt.Toolkit.getDefaultToolkit().createCustomCursor(
+                java.awt.image.BufferedImage(16, 16, java.awt.image.BufferedImage.TYPE_INT_ARGB), java.awt.Point(0, 0), "hidden",
+            ),
+        )
+    }.getOrDefault(PointerIcon.Default) // no custom pointers (headless)
+}
+
+/**
+ * Mute button and volume bar. With [max] above 1 the bar goes past 100 %: a mark splits it at 100 %,
+ * and past the mark it turns red (boosted), with the percentage next to it.
+ */
+@Composable
+private fun VolumeControl(volume: Float, light: Boolean, max: Float = 1f, width: Dp = 110.dp, onChange: (Float) -> Unit) {
     val tint = if (light) Color.White else MaterialTheme.colorScheme.onSurfaceVariant
     var before by remember { mutableFloatStateOf(1f) }
+    val boosted = volume > 1.001f
     Row(verticalAlignment = Alignment.CenterVertically) {
         IconButton(onClick = { if (volume > 0f) { before = volume; onChange(0f) } else onChange(before.coerceAtLeast(0.1f)) }) {
-            Icon(if (volume <= 0f) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp, "Volume", tint = tint)
+            Icon(if (volume <= 0f) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp, "Volume", tint = if (boosted) BoostRed else tint)
         }
+        val colors = if (boosted) SliderDefaults.colors(thumbColor = BoostRed, activeTrackColor = BoostRed, inactiveTrackColor = Color.White.copy(alpha = 0.25f))
+        else playerSliderColors(light)
         Slider(
-            value = volume, onValueChange = onChange, modifier = Modifier.width(110.dp),
-            colors = playerSliderColors(light),
+            value = volume, onValueChange = { v -> onChange(if (max > 1f && kotlin.math.abs(v - 1f) < 0.03f) 1f else v) }, // sticks at 100 %
+            valueRange = 0f..max,
+            modifier = Modifier.width(width),
+            colors = colors,
+            track = { state ->
+                if (max > 1f) SplitTrack(state, split = 1f, active = if (boosted) BoostRed else colors.activeTrackColor, inactive = colors.inactiveTrackColor)
+                else SliderDefaults.Track(state, colors = colors)
+            },
+        )
+        if (max > 1f) Text(
+            "${(volume * 100).roundToInt()}%", color = if (boosted) BoostRed else tint, style = MaterialTheme.typography.labelMedium,
+            textAlign = TextAlign.End, modifier = Modifier.width(40.dp),
         )
     }
 }

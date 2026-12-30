@@ -1,15 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
-<vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="108dp"
-    android:height="108dp"
-    android:viewportWidth="108"
-    android:viewportHeight="108">
-    <group android:translateX="30" android:translateY="30">
-        <path
-            android:fillColor="#1F5FBF"
-            android:pathData="M38.7,20.1C37.3,13.2 31.3,8 24,8c-5.8,0 -10.8,3.3 -13.3,8.1C4.7,16.7 0,21.8 0,28c0,6.6 5.4,12 12,12h26c5.5,0 10,-4.5 10,-10C48,24.7 43.9,20.5 38.7,20.1z" />
-        <path
-            android:fillColor="#FFFFFF"
-            android:pathData="M28,26v8h-8v-8h-6l10,-10 10,10z" />
-    </group>
+<!-- The Telegram Drive cube (as on flutterhex.com: blue, a paper plane on the lid), sized for the
+     adaptive icon safe zone. Made by the same script as desktop/icons/icon.svg. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <path android:strokeColor="#0F2756" android:strokeWidth="2.40" android:strokeLineJoin="round" android:pathData="M29.32,39.75 L54.00,54.00 L54.00,82.50 L29.32,68.25 Z"><aapt:attr name="android:fillColor"><gradient android:type="linear" android:startX="29.32" android:startY="39.75" android:endX="29.32" android:endY="82.50" android:startColor="#16336B" android:endColor="#0F2756" /></aapt:attr></path>
+    <path android:strokeColor="#2B5BB8" android:strokeWidth="2.40" android:strokeLineJoin="round" android:pathData="M54.00,54.00 L78.68,39.75 L78.68,68.25 L54.00,82.50 Z"><aapt:attr name="android:fillColor"><gradient android:type="linear" android:startX="54.00" android:startY="39.75" android:endX="54.00" android:endY="82.50" android:startColor="#2B5BB8" android:endColor="#224BA0" /></aapt:attr></path>
+    <path android:strokeColor="#5A8CE6" android:strokeWidth="2.40" android:strokeLineJoin="round" android:pathData="M29.32,39.75 L54.00,25.50 L78.68,39.75 L54.00,54.00 Z"><aapt:attr name="android:fillColor"><gradient android:type="linear" android:startX="29.32" android:startY="25.50" android:endX="78.68" android:endY="54.00" android:startColor="#86AEF6" android:endColor="#5A8CE6" /></aapt:attr></path>
+    <path android:fillColor="#F2F7FF" android:strokeColor="#F2F7FF" android:strokeWidth="0.82" android:strokeLineJoin="round" android:pathData="M47.09,35.19 L69.30,40.03 L48.57,45.73 L52.03,40.32 Z" />
+    <path android:strokeColor="#5A8CE6" android:strokeAlpha="0.55" android:strokeWidth="0.75" android:strokeLineCap="round" android:pathData="M52.03,40.32 L69.30,40.03" />
 </vector>

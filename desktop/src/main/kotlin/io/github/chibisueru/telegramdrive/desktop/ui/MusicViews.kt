@@ -2,6 +2,7 @@
 
 package io.github.chibisueru.telegramdrive.desktop.ui
 
+import kotlinx.coroutines.launch
 import androidx.compose.material3.CircularWavyProgressIndicator
 import androidx.compose.foundation.VerticalScrollbar
 import androidx.compose.foundation.layout.Box
@@ -46,6 +47,10 @@ val desktopMusicUi = MusicUi(
     },
     listScrollbar = { VerticalScrollbar(rememberScrollbarAdapter(it), Modifier.align(Alignment.CenterEnd).fillMaxHeight().padding(end = 2.dp)) },
     gridScrollbar = { VerticalScrollbar(rememberScrollbarAdapter(it), Modifier.align(Alignment.CenterEnd).fillMaxHeight().padding(end = 2.dp)) },
+    desktop = true,
+    contextMenu = { items, content ->
+        androidx.compose.foundation.ContextMenuArea(items = { items().map { (label, run) -> androidx.compose.foundation.ContextMenuItem(label, run) } }) { content() }
+    },
 )
 
 /** Opens Transfers; shows how many are running and how far they are. */
@@ -61,4 +66,34 @@ fun TransfersButton(c: AppContainer, onClick: () -> Unit) {
             }
         }
     }
+}
+
+/** The Notes tab on the desktop: right-click menus, scrollbars, Esc, and notes saved to the download folder. */
+fun desktopNotesUi(c: AppContainer) = io.github.chibisueru.telegramdrive.shared.notes.NotesUi(
+    desktop = true,
+    telegram = { if (c.online) c.send else null },
+    sendLabel = "Download",
+    send = { notes -> saveNotes(c, notes) },
+    import = { done ->
+        val files = Pickers.pickFiles("Import notes (.md or .txt)")
+        done(files.filter { it.length() < 5_000_000 }.mapNotNull { f -> runCatching { f.name to f.readText() }.getOrNull() })
+    },
+    contextMenu = desktopMusicUi.contextMenu,
+    backHandler = desktopMusicUi.backHandler,
+    scrollbar = { state, modifier -> VerticalScrollbar(rememberScrollbarAdapter(state), modifier.padding(end = 2.dp)) },
+)
+
+/** Notes as .md files in the download folder; several go in a folder of their own. */
+private fun saveNotes(c: AppContainer, notes: List<io.github.chibisueru.telegramdrive.shared.notes.Note>) {
+    if (notes.isEmpty()) return
+    fun safe(s: String) = s.replace(Regex("""[\\/:*?"<>|]"""), " ").trim().ifEmpty { "Note" }
+    fun free(dir: java.io.File, name: String, ext: String): java.io.File {
+        var f = java.io.File(dir, "$name$ext"); var n = 2
+        while (f.exists()) f = java.io.File(dir, "$name ${n++}$ext")
+        return f
+    }
+    val base = c.settings.current.downloadFolder
+    val dir = if (notes.size == 1) base else free(base, "Notes ${java.time.LocalDate.now()}", "").also { it.mkdirs() }
+    notes.forEach { n -> free(dir, safe(n.shownTitle), ".md").writeText(n.content) }
+    runCatching { java.awt.Desktop.getDesktop().open(dir) }
 }

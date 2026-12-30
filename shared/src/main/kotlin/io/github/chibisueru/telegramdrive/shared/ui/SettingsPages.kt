@@ -2,6 +2,7 @@
 
 package io.github.chibisueru.telegramdrive.shared.ui
 
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
@@ -86,14 +87,24 @@ fun SettingsPages(pages: List<SettingPage>, state: SettingsState, busy: Boolean,
     LaunchedEffect(pager) {
         snapshotFlow { pager.currentPage }.drop(1).collect { state.page = it; scope.launch { tabs.animateScrollToItem(maxOf(0, it - 1)) } }
     }
-    Box(modifier.fillMaxSize()) {
+    BoxWithConstraints(modifier.fillMaxSize()) {
+        // Short (a phone held sideways): the title and the pages' bubbles share one row.
+        val short = maxHeight < SHORT_PAGE
         Column(Modifier.fillMaxSize()) {
-            Row(Modifier.fillMaxWidth().padding(top = 8.dp).height(64.dp).padding(start = 20.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("Settings", style = MaterialTheme.typography.displaySmall, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                if (busy) LoadingIndicator(Modifier.size(44.dp))
-            }
-            LazyRow(state = tabs, contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 6.dp, bottom = 6.dp)) {
+            @Composable
+            fun Bubbles(m: Modifier) = LazyRow(state = tabs, contentPadding = PaddingValues(horizontal = if (short) 4.dp else 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = m) {
                 itemsIndexed(pages) { i, p -> Bubble(p.label, pager.currentPage == i) { scope.launch { pager.animateScrollToPage(i) } } }
+            }
+            if (short) Row(Modifier.fillMaxWidth().height(60.dp).padding(start = 16.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("Settings", style = MaterialTheme.typography.titleLarge, maxLines = 1, modifier = Modifier.padding(end = 8.dp))
+                Bubbles(Modifier.weight(1f))
+                if (busy) LoadingIndicator(Modifier.size(36.dp))
+            } else {
+                Row(Modifier.fillMaxWidth().padding(top = 8.dp).height(64.dp).padding(start = 20.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Settings", style = MaterialTheme.typography.displaySmall, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                    if (busy) LoadingIndicator(Modifier.size(44.dp))
+                }
+                Bubbles(Modifier.padding(top = 6.dp, bottom = 6.dp))
             }
             HorizontalPager(pager, Modifier.weight(1f).fillMaxWidth()) { i ->
                 val listState = rememberLazyListState()
@@ -169,3 +180,6 @@ fun Choice(options: List<String>, selected: Int, modifier: Modifier = Modifier, 
         }
     }
 }
+
+/** Pages shorter than this (a phone held sideways) put their header in one row. */
+val SHORT_PAGE = 480.dp

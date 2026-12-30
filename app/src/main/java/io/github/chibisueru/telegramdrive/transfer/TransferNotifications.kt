@@ -84,7 +84,7 @@ class TransferNotifications(private val context: Context) {
         manager.notify(
             DONE_ID,
             NotificationCompat.Builder(context, TgDriveApp.TRANSFER_CHANNEL)
-                .setSmallIcon(R.drawable.ic_stat_cloud)
+                .setSmallIcon(R.drawable.ic_stat_drive)
                 .setContentTitle(if (failed > 0) "Transfers finished with errors" else "Transfers finished")
                 .setContentText(parts.joinToString(" · "))
                 .setContentIntent(openApp)
@@ -94,7 +94,7 @@ class TransferNotifications(private val context: Context) {
     }
 
     private fun base() = NotificationCompat.Builder(context, TgDriveApp.TRANSFER_CHANNEL)
-        .setSmallIcon(R.drawable.ic_stat_cloud)
+        .setSmallIcon(R.drawable.ic_stat_drive)
         .setOngoing(true)
         .setOnlyAlertOnce(true)
         .setSilent(true)

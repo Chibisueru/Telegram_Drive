@@ -1,5 +1,6 @@
 package io.github.chibisueru.telegramdrive.ui.browser
 
+import io.github.chibisueru.telegramdrive.shared.ui.Selection
 import kotlinx.coroutines.flow.distinctUntilChanged
 import android.net.Uri
 import androidx.lifecycle.ViewModel
@@ -60,8 +61,8 @@ class BrowserViewModel(private val c: AppContainer) : ViewModel() {
     val special = MutableStateFlow<Special?>(null)
     val query = MutableStateFlow("")
     val searchActive = MutableStateFlow(false)
-    /** IDs of selected items; non-empty means selection mode. */
-    val selection = MutableStateFlow<Set<String>>(emptySet())
+    /** The picked items; any means selection mode. */
+    val selection = MutableStateFlow(Selection.NONE)
 
     private val _events = Channel<UiEvent>(Channel.BUFFERED)
     val events = _events.receiveAsFlow()
@@ -132,18 +133,18 @@ class BrowserViewModel(private val c: AppContainer) : ViewModel() {
         special.value = null
         searchActive.value = false
         query.value = ""
-        selection.value = emptySet()
+        selection.value = Selection.NONE
     }
 
     fun openSpecial(s: Special) {
         // (The open folder stays, to come back to.)
         special.value = s
-        selection.value = emptySet()
+        selection.value = Selection.NONE
         if (s == Special.TRASH) launchSafely { repo.purgeOldTrash() }
     }
 
     /** Back from Favorites and such, to the folder that was open. */
-    fun showDrive() { special.value = null; selection.value = emptySet() }
+    fun showDrive() { special.value = null; selection.value = Selection.NONE }
 
     fun goUp() {
         if (special.value != null) showDrive() else openFolder(path.value.lastOrNull()?.parentId)
@@ -160,9 +161,10 @@ class BrowserViewModel(private val c: AppContainer) : ViewModel() {
 
     // ---- Selection ----
 
-    fun toggleSelected(item: DriveItem) = selection.update { if (item.id in it) it - item.id else it + item.id }
-    fun selectAll() { selection.value = items.value.orEmpty().map { it.id }.toSet() }
-    fun clearSelection() { selection.value = emptySet() }
+    /** A tap ([long]: a long press); false when it should open the item instead. */
+    fun tap(item: DriveItem, long: Boolean): Boolean = selection.value.tap(item.id, long)?.also { selection.value = it } != null
+    fun selectAll() { selection.update { it.all(items.value.orEmpty().map { i -> i.id }) } }
+    fun clearSelection() { selection.value = Selection.NONE }
     fun selectedItems(): List<DriveItem> = items.value.orEmpty().filter { it.id in selection.value }
 
     private fun List<DriveItem>.fileIds() = filterIsInstance<DriveItem.File>().map { it.id }
@@ -170,6 +172,20 @@ class BrowserViewModel(private val c: AppContainer) : ViewModel() {
     private fun count(list: List<DriveItem>) = if (list.size == 1) "“${list[0].name}”" else "${list.size} items"
 
     // ---- Actions (each takes one or many items) ----
+
+    /** Makes "New note.md" in this folder and opens it for writing. */
+    fun newNote() = launchSafely {
+        val path = io.github.chibisueru.telegramdrive.shared.notes.DriveNote.createIn(c.texts, repo.pathOf(currentFolderId.value))
+        c.editingNote.value = c.driveNote(path)
+    }
+
+    /** Opens a Markdown file for writing. */
+    fun openNote(file: io.github.chibisueru.telegramdrive.data.db.FileEntity) = launchSafely {
+        c.editingNote.value = c.driveNote(repo.pathOfFile(file))
+    }
+
+    /** Shows a short message ("Sent 2 files to Anna"). */
+    fun say(text: String) { viewModelScope.launch { send(text) } }
 
     fun upload(uris: List<Uri>) = launchSafely {
         if (uris.isEmpty()) return@launchSafely
@@ -196,12 +212,51 @@ class BrowserViewModel(private val c: AppContainer) : ViewModel() {
         }
     }
 
+    /** Files as they are, folders each as a .zip with everything inside. */
     fun download(list: List<DriveItem>) = launchSafely {
-        val files = list.filterIsInstance<DriveItem.File>()
-        files.forEach { repo.enqueueDownload(it.file) }
+        list.filterIsInstance<DriveItem.File>().forEach { repo.enqueueDownload(it.file) }
+        list.filterIsInstance<DriveItem.Folder>().forEach { repo.enqueueArchive(listOf(it.id), emptyList(), it.name) }
         clearSelection()
-        if (files.isNotEmpty()) send("Saving ${count(files)} to Downloads/Telegram Drive")
+        if (list.isNotEmpty()) send("Saving ${count(list)} to Downloads/Telegram Drive" + if (list.any { it is DriveItem.Folder }) " (folders as .zip)" else "")
     }
+
+    /** Everything in [list] as one .zip, named after the folder they're in ("Photos.zip"). */
+    fun downloadAsOne(list: List<DriveItem>) = launchSafely {
+        if (list.isEmpty()) return@launchSafely
+        val parents = list.map { (it as? DriveItem.File)?.file?.folderId ?: (it as? DriveItem.Folder)?.folder?.parentId }.distinct()
+        val parent = parents.singleOrNull()?.let { repo.folderName(it) } ?: if (parents == listOf(null)) "My Drive" else null
+        val name = io.github.chibisueru.telegramdrive.shared.ArchivePlan.name((list.singleOrNull() as? DriveItem.Folder)?.name, parent)
+        repo.enqueueArchive(list.folderIds(), list.fileIds(), name)
+        clearSelection()
+        send("Saving ${count(list)} as $name.zip to Downloads/Telegram Drive")
+    }
+
+    /** Getting items ready for the share sheet: how far (0..1), null when not. */
+    private val _sharing = MutableStateFlow<Float?>(null)
+    val sharing: StateFlow<Float?> = _sharing
+    private val _shareReady = Channel<io.github.chibisueru.telegramdrive.transfer.Sharing.Ready>(Channel.CONFLATED)
+    val shareReady = _shareReady.receiveAsFlow()
+    private var shareJob: kotlinx.coroutines.Job? = null
+
+    /** Files as they are, folders each as a .zip, to the share sheet once they're on the phone. */
+    fun share(list: List<DriveItem>) {
+        if (list.isEmpty()) return
+        shareJob?.cancel()
+        _sharing.value = 0f
+        shareJob = viewModelScope.launch {
+            try {
+                _shareReady.send(c.sharing.prepare(list.folderIds(), list.fileIds()) { _sharing.value = it })
+                clearSelection()
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                send(e.message ?: "Couldn't get them ready to share")
+            } finally {
+                _sharing.value = null
+            }
+        }
+    }
+    fun cancelShare() { shareJob?.cancel() }
 
     fun createFolder(name: String) = launchSafely { repo.createFolder(currentFolderId.value, name) }
 
@@ -216,6 +271,12 @@ class BrowserViewModel(private val c: AppContainer) : ViewModel() {
         val skipped = repo.moveAll(list.fileIds(), list.folderIds(), target)
         clearSelection()
         if (skipped > 0) send("Can't move a folder into itself")
+    }
+
+    fun copy(list: List<DriveItem>, target: String?) = launchSafely {
+        val skipped = repo.copyAll(list.fileIds(), list.folderIds(), target)
+        clearSelection()
+        send(if (skipped > 0) "Can't copy a folder into itself" else "Copying ${count(list)}")
     }
 
     fun setStarred(list: List<DriveItem>, starred: Boolean) = launchSafely {

@@ -162,8 +162,67 @@ class MusicLibraryTest {
         assertEquals("Various artists", l.albums.first { it.name == "Mix" }.artist)
         assertEquals(listOf("2", "1"), l.albums.first { it.name == "Mix" }.songs.map { it.id })
         assertEquals(listOf("Solo", "Mix", "Unknown album"), sortAlbums(l.albums, SortChoice(LibrarySort.NAME, true)).map { it.name })
+        val dated = Library.build(files.mapIndexed { i, f -> f.copy(createdAt = listOf(5L, 1L, 3L, 9L)[i]) }, listOf(TrackFolder("f", null, "F")), MusicData(listOf("f"), tags = tags))
+        assertEquals(listOf("Mix", "Solo", "Unknown album"), sortAlbums(dated.albums, SortChoice(LibrarySort.ADDED, true)).map { it.name }) // newest song: 5, 3; unknown last
+        assertEquals(listOf("Solo", "Mix", "Unknown album"), sortAlbums(dated.albums, SortChoice(LibrarySort.ADDED)).map { it.name })
         assertEquals(listOf("X", "Y", "Unknown artist"), sortArtists(l.artists, SortChoice(LibrarySort.NAME)).map { it.name })
         assertEquals(listOf("4", "A", "B", "C"), sortSongs(l.songs, SortChoice(LibrarySort.TITLE)).map { it.title })
+    }
+
+    @Test fun `an album holds together when its songs name different artists`() {
+        val dirs = listOf(
+            TrackFolder("f", null, "Box"), TrackFolder("a", null, "Album"), TrackFolder("d1", "a", "CD 1"), TrackFolder("d2", "a", "CD 2"),
+            TrackFolder("p", null, "Phone"), TrackFolder("q", null, "PC"),
+        )
+        val files = listOf(
+            track("1", "1.opus", "f"), track("2", "2.opus", "f"), track("3", "3.opus", "f"), track("4", "4.opus", "f"),
+            track("5", "5.flac", "d1"), track("6", "6.flac", "d2"),
+            track("7", "7.mp3", "p"), track("8", "8.mp3", "q"),
+            track("9", "9.mp3", "p"), track("10", "10.mp3", "q"),
+        )
+        val tags = mapOf(
+            // Album artists that differ per song, a featured artist and a song with none: one album.
+            "1" to SongTags("A", "Arc", "Box", albumArtist = "Arc"), "2" to SongTags("B", "Arc", "Box", albumArtist = "Arc"),
+            "3" to SongTags("C", "Release", "Box", albumArtist = "Release"), "4" to SongTags("D", "Arc, Singer", "Box"),
+            // Discs in folders of their own.
+            "5" to SongTags("E", "Band", "Discs"), "6" to SongTags("F", "Band feat. Guest", "Discs"),
+            // The same album name in two folders: joined by the album artist…
+            "7" to SongTags("G", "Duo", "Shared", albumArtist = "Duo"), "8" to SongTags("H", "Duo", "Shared", albumArtist = "duo"),
+            // …and kept apart without one.
+            "9" to SongTags("I", "Solo", "Greatest"), "10" to SongTags("J", "Other", "Greatest"),
+        )
+        val l = Library.build(files, dirs, MusicData(listOf(MusicData.ROOT), tags = tags))
+        fun songs(name: String) = l.albums.filter { it.name == name }.map { a -> a.songs.map { it.id }.sorted() }
+        assertEquals(listOf(listOf("1", "2", "3", "4")), songs("Box"))
+        assertEquals("Arc", l.albums.first { it.name == "Box" }.artist)
+        assertEquals(listOf(listOf("5", "6")), songs("Discs"))
+        assertEquals("Band", l.albums.first { it.name == "Discs" }.artist)
+        assertEquals(listOf(listOf("7", "8")), songs("Shared"))
+        assertEquals(setOf(listOf("9"), listOf("10")), songs("Greatest").toSet())
+    }
+
+    @Test fun `a folder's cover picture goes to its songs`() {
+        fun pic(id: String, name: String, folder: String, size: Long = 1000) = TrackFile(id, folder, name, "image/jpeg", size, 7, false)
+        val plain = listOf(
+            TrackFolder("a", null, "Album"), TrackFolder("d", "a", "CD 2"), TrackFolder("x", "a", "Extras"),
+            TrackFolder("b", null, "Other"), TrackFolder("n", null, "None"), TrackFolder("c", null, "Empty"),
+            TrackFolder("s", null, "Scanned"), TrackFolder("ss", "s", "Booklet"), TrackFolder("t", null, "Named"),
+        )
+        val covers = FolderCovers.pick(listOf(
+            pic("c1", "Folder.JPG", "a"), pic("c2", "cover.jpg", "a"), pic("c3", "booklet.jpg", "a"),
+            pic("c4", "front.png", "b"), pic("c5", "cover.jpg", "c", size = 0), pic("c6", "cover.txt", "c"),
+            pic("s1", "02-YS2-BOOK01.jpg", "ss"), pic("s2", "07-YS2-BACK.jpg", "ss"), pic("s3", "01-YS2-FRONT.jpg", "ss"),
+            pic("t1", "00-ost-front_back_cover.jpg", "t"), pic("t2", "00-ost-front_cover.jpg", "t"), pic("t3", "Frontrunner.jpg", "t"),
+        ), plain)
+        assertEquals(mapOf("a" to "c2", "b" to "c4", "s" to "s3", "t" to "t2"), covers.mapValues { it.value.id })
+        val dirs = plain.map { it.copy(cover = covers[it.id]) }
+        val files = listOf(track("1", "1.mp3", "a"), track("2", "2.mp3", "d"), track("3", "3.mp3", "x"), track("4", "4.mp3", "b"), track("5", "5.mp3", "n"))
+        val l = Library.build(files, dirs, MusicData(listOf(MusicData.ROOT), tags = mapOf("5" to SongTags(cover = "inside"), "4" to SongTags(cover = "inside"))))
+        assertEquals("c2", l.all["1"]!!.folderCover?.id)
+        assertEquals("c2", l.all["2"]!!.folderCover?.id) // disc folder: the album's cover
+        assertEquals(null, l.all["3"]!!.folderCover) // any other subfolder: its own
+        assertEquals(FolderCovers.key(covers["b"]!!), l.all["4"]!!.coverKey) // the folder's picture wins over the one in the file
+        assertEquals("inside", l.all["5"]!!.coverKey)
     }
 
     @Test fun `playlists and folders merge between devices`() {
@@ -224,6 +283,58 @@ class MusicLibraryTest {
             delay(500)
             val again = MusicCenter(scope, p).prefs.value
             assertTrue(!again.coverColors); assertEquals(LibrarySort.ADDED, again.sorts["songs"]?.by)
+        } finally { scope.cancel() }
+    }
+
+    @Test fun `liked songs go by when they got their heart`() = runBlocking {
+        // "a" and "b" were liked before times were kept, "b" after "a"; the upload dates say otherwise.
+        val files = listOf(track("a", "a.mp3", at = 30), track("b", "b.mp3", at = 20), track("c", "c.mp3", at = 10))
+        val p = FakePlatform(files, data = MusicData(listOf(MusicData.ROOT), liked = listOf("a", "b"), tags = files.associate { it.id to SongTags(it.id.uppercase()) }))
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val c = MusicCenter(scope, p)
+        suspend fun byLiking() = delay(200).let { sortSongs(c.library.value.liked, SortChoice(LibrarySort.LIKED, reversed = true)).map { it.id } }
+        try {
+            c.start()
+            assertEquals(listOf("b", "a"), byLiking(), "earlier likes keep their order")
+            c.setLiked(c.library.value.all["c"]!!, true)
+            assertEquals(listOf("c", "b", "a"), byLiking(), "a new like comes first, though its song is the oldest")
+            assertTrue(p.data.value.likedAt.getValue("c") > 1_000_000_000_000, "with its time")
+            // Liked again: back to the top.
+            c.setLiked(c.library.value.all["a"]!!, false); c.setLiked(c.library.value.all["a"]!!, true)
+            assertEquals(listOf("a", "c", "b"), byLiking())
+            c.setLiked(c.library.value.all["c"]!!, false)
+            assertTrue("c" !in p.data.value.likedAt, "an unliked song keeps no time")
+        } finally { scope.cancel() }
+        // Between devices: each side's times come along, the later one when both liked a song.
+        val base = MusicData(liked = listOf("a"))
+        val m = MusicData.merge(base, base.copy(liked = listOf("a", "b"), likedAt = mapOf("b" to 5, "x" to 1)),
+            base.copy(liked = listOf("a", "c", "b"), likedAt = mapOf("c" to 7, "b" to 9)))
+        assertEquals(mapOf("b" to 9L, "c" to 7L), m.likedAt)
+    }
+
+    @Test fun `picked songs go together`() = runBlocking {
+        val files = (1..4).map { track("$it", "$it.mp3", at = it.toLong()) }
+        val p = FakePlatform(files, data = MusicData(listOf(MusicData.ROOT), liked = listOf("1"), playlists = listOf(Playlist("p", "Mix", 1, listOf("2"))),
+            tags = files.associate { it.id to SongTags("Song ${it.id}") }))
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val c = MusicCenter(scope, p)
+        try {
+            c.start(); delay(200)
+            fun songs(vararg ids: String) = ids.map { c.library.value.all.getValue(it) }
+            c.setLiked(songs("2", "3"), true)
+            assertEquals(listOf("1", "2", "3"), p.data.value.liked)
+            c.setLiked(songs("1", "2"), false)
+            assertEquals(listOf("3"), p.data.value.liked)
+            assertEquals(setOf("3"), p.data.value.likedAt.keys)
+            c.addToPlaylist(c.library.value.playlists.single(), songs("1", "2", "4"))
+            assertEquals(listOf("2", "1", "4"), p.data.value.playlists.single().songs, "those already in it stay where they are")
+            c.removeFromPlaylist("p", songs("2", "4"))
+            assertEquals(listOf("1"), p.data.value.playlists.single().songs)
+            c.playNext(songs("4", "3"))
+            c.delete(songs("3", "4"))
+            delay(200)
+            assertEquals(listOf("1", "2"), c.library.value.songs.map { it.id }.sorted())
+            assertTrue(p.control.now.value.queue.none { it == "3" || it == "4" }, "and they leave the queue")
         } finally { scope.cancel() }
     }
 

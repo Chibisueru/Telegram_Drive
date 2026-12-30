@@ -7,7 +7,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
     entities = [FolderEntity::class, FileEntity::class, TransferEntity::class],
-    version = 4,
+    version = 5,
     exportSchema = false,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -15,6 +15,13 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun transfers(): TransferDao
 
     companion object {
+        /** v5: a download can be a .zip of several items. */
+        val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `transfers` ADD COLUMN `archive` TEXT")
+            }
+        }
+
         /** v4 adds trash, favorites and "recently opened". */
         val MIGRATION_3_4 = object : Migration(3, 4) {
             override fun migrate(db: SupportSQLiteDatabase) {

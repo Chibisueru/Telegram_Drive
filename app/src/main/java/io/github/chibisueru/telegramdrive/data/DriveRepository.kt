@@ -124,8 +124,11 @@ class DriveRepository(
         if (list.isEmpty()) return
         list.map { it.id }.chunked(500).forEach { dao.deleteFiles(it) }
         indexSync.requestSync()
-        // As the channel's owner the user can delete messages of any age.
-        files.deleteMessages(settings.current().chatId, list.map { it.messageId })
+        // Copies share messages: only the ones nothing points at any more go. (As the channel's
+        // owner the user can delete messages of any age.)
+        val stillUsed = dao.allFiles().map { it.messageId }.toSet()
+        val unused = list.map { it.messageId }.distinct().filter { it !in stillUsed }
+        if (unused.isNotEmpty()) files.deleteMessages(settings.current().chatId, unused)
     }
 
     // ---- Favorites, recent, bulk moves ----
@@ -148,6 +151,99 @@ class DriveRepository(
         fileIds.forEach { dao.moveFile(it, target) }
         indexSync.requestSync()
         return skipped
+    }
+
+    /**
+     * Copies items into [target]; a copy next to its original gets a free name ("x (2).jpg").
+     * Copies point at the same Telegram messages, so they're made at once and take no space.
+     * Folders can't go into themselves and are skipped there. Returns how many were skipped.
+     */
+    suspend fun copyAll(fileIds: List<String>, folderIds: List<String>, target: String?): Int {
+        val allFolders = dao.allFolders().filter { it.deletedAt == null }
+        val allFiles = dao.allFiles().filter { it.deletedAt == null }
+        val copyable = folderIds.filter { id -> target == null || target !in descendantsOf(id, allFolders) }
+        val now = System.currentTimeMillis()
+        val newFolders = ArrayList<FolderEntity>()
+        val newFiles = ArrayList<FileEntity>()
+        val given = ArrayList<String>()
+        fun copyFolder(src: FolderEntity, parent: String?, name: String) {
+            val id = UUID.randomUUID().toString()
+            newFolders += FolderEntity(id, parent, name, now)
+            allFolders.filter { it.parentId == src.id }.forEach { copyFolder(it, id, it.name) }
+            allFiles.filter { it.folderId == src.id }.forEach { newFiles += it.copy(id = UUID.randomUUID().toString(), folderId = id, starred = false, lastOpenedAt = null) }
+        }
+        for (f in allFiles.filter { it.id in fileIds }) {
+            val name = freeName(target, f.name, given).also { given += it }
+            newFiles += f.copy(id = UUID.randomUUID().toString(), folderId = target, name = name, starred = false, lastOpenedAt = null, createdAt = now)
+        }
+        for (f in allFolders.filter { it.id in copyable }) copyFolder(f, target, freeName(target, f.name, given).also { given += it })
+        dao.insertFolders(newFolders)
+        dao.insertFiles(newFiles)
+        indexSync.requestSync()
+        return folderIds.size - copyable.size
+    }
+
+    // ---- Paths ----
+    // Telegram has no paths; these are made from folder names ("/Notes/Work/Plan.md"), for the
+    // Markdown editor and the notes. The first live match wins when names repeat.
+
+    /** "/" for the top level, else "/A/B". */
+    suspend fun pathOf(folderId: String?): String {
+        if (folderId == null) return "/"
+        val byId = dao.allFolders().associateBy { it.id }
+        val names = ArrayList<String>()
+        var at = byId[folderId]
+        var guard = 0
+        while (at != null && guard++ < 256) { names += at.name; at = at.parentId?.let { byId[it] } }
+        return "/" + names.asReversed().joinToString("/")
+    }
+
+    suspend fun pathOfFile(f: FileEntity): String = pathOf(f.folderId).trimEnd('/') + "/" + f.name
+
+    /** The live folder at [path]: null for the top level; throws when there's none. */
+    suspend fun folderIdAt(path: String, create: Boolean = false): String? {
+        var parent: String? = null
+        for (name in path.split('/').filter { it.isNotEmpty() }) {
+            val found = dao.allFolders().firstOrNull { it.deletedAt == null && it.parentId == parent && it.name == name }
+            parent = found?.id ?: if (create) UUID.randomUUID().toString().also { id ->
+                dao.insertFolder(FolderEntity(id, parent, name, System.currentTimeMillis())); indexSync.requestSync()
+            } else throw java.io.FileNotFoundException(path)
+        }
+        return parent
+    }
+
+    /** The live file at [path], if any. */
+    suspend fun fileAt(path: String): FileEntity? {
+        val folder = runCatching { folderIdAt(path.substringBeforeLast('/', "")) }.getOrElse { return null }
+        val name = path.substringAfterLast('/')
+        return dao.allFiles().firstOrNull { it.deletedAt == null && it.folderId == folder && it.name == name }
+    }
+
+    /** A name not taken yet in [folderId] ("x (2).jpg" if "x.jpg" is there). */
+    suspend fun freeName(folderId: String?, name: String, alsoTaken: Collection<String> = emptyList()): String {
+        val taken = (dao.allFolders().filter { it.deletedAt == null && it.parentId == folderId }.map { it.name } +
+            dao.allFiles().filter { it.deletedAt == null && it.folderId == folderId }.map { it.name } + alsoTaken).map { it.lowercase() }.toSet()
+        if (name.lowercase() !in taken) return name
+        val dot = name.lastIndexOf('.').takeIf { it > 0 } ?: name.length
+        var n = 2
+        while (true) {
+            val candidate = name.substring(0, dot) + " ($n)" + name.substring(dot)
+            if (candidate.lowercase() !in taken) return candidate
+            n++
+        }
+    }
+
+    suspend fun addFile(file: FileEntity) { dao.insertFile(file); indexSync.requestSync() }
+
+    /** The file now has new contents: a new message replaces its old one (deleted unless a copy still uses it). */
+    suspend fun replaceContent(id: String, stored: io.github.chibisueru.telegramdrive.telegram.StoredDocument, size: Long, name: String? = null, folderId: String? = null, moveTo: Boolean = false) {
+        val old = dao.file(id) ?: throw java.io.FileNotFoundException(id)
+        dao.insertFile(old.copy(
+            messageId = stored.messageId, remoteId = stored.remoteId, thumbRemoteId = stored.thumbRemoteId, size = size,
+            createdAt = System.currentTimeMillis(), name = name ?: old.name, folderId = if (moveTo) folderId else old.folderId,
+        ))
+        indexSync.requestSync()
+        if (dao.allFiles().none { it.messageId == old.messageId }) files.deleteMessages(settings.current().chatId, listOf(old.messageId))
     }
 
     /** The folder plus every folder nested below it. */
@@ -259,6 +355,17 @@ class DriveRepository(
         indexSync.requestSync()
         transfers.enqueue(items)
         return folderCount to items.size
+    }
+
+    suspend fun folderName(id: String): String? = dao.folder(id)?.name
+    suspend fun fileById(id: String): FileEntity? = dao.file(id)
+
+    /** Folders and files saved as one .zip in Downloads/Telegram Drive, named "[name].zip". */
+    suspend fun enqueueArchive(folderIds: List<String>, fileIds: List<String>, name: String) {
+        val tree = folderIds.flatMap { descendantsOf(it, dao.allFolders()) }.toSet()
+        val size = dao.allFiles().filter { it.deletedAt == null && (it.folderId in tree || it.id in fileIds) }.sumOf { it.size }
+        transfers.enqueue(listOf(TransferEntity(upload = false, name = safeFileName(name) + ".zip", mimeType = "application/zip", size = size,
+            archive = TransferEntity.archiveOf(folderIds, fileIds))))
     }
 
     suspend fun enqueueDownload(file: FileEntity) {

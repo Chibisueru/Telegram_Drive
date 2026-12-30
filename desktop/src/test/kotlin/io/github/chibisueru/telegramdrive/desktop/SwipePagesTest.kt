@@ -1,5 +1,8 @@
 package io.github.chibisueru.telegramdrive.desktop
 
+import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material.icons.Icons
@@ -68,30 +71,30 @@ class SwipePagesTest {
         val folder = c.drive.createFolder(null, "Inside")
         repeat(40) { c.drive.addFile(DriveFile("s$it", folder, "file $it", "text/plain", 1, 0, 1, "r", starred = it < 3)) }
         val state = BrowserState(c)
-        val ui = Ui(900, 700) { BrowserScreen(c, state) }
+        val ui = Ui(900, 700) {
+            androidx.compose.foundation.layout.Row {
+                io.github.chibisueru.telegramdrive.desktop.ui.AppSidebar(c, state, Tab.FILES, {}, androidx.compose.ui.Modifier.width(220.dp).fillMaxHeight())
+                androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.weight(1f)) { BrowserScreen(c, state) }
+            }
+        }
         try {
             ui.settle()
             state.openFolder(folder)
             ui.settle()
-            for (sp in listOf(Special.FAVORITES, Special.RECENT, Special.TRASH)) { ui.next(); assertEquals(sp, state.special) }
-            ui.next(); assertEquals(Special.TRASH, state.special, "the last page")
-            ui.back(); ui.back(); ui.back()
+            // The sidebar replaced swiping between pages: a swipe leaves the place alone.
+            ui.next(); assertEquals(null, state.special); assertEquals(folder, state.folderId)
+            ui.shot("sidebar.png")
+            // Favorites, from the sidebar (the drive's second row, under the tabs and the pinned part).
+            ui.click(100f, FAVORITES_Y)
+            assertEquals(Special.FAVORITES, state.special)
+            assertEquals(3, state.items(c.drive.index.value, c.settings.current).size)
+            state.goBack(); ui.settle()
             assertEquals(null, state.special)
             assertEquals(folder, state.folderId, "back in the folder that was open")
-            // Changed some other way, the page follows.
-            state.openSpecial(Special.TRASH); ui.settle()
-            ui.back(); assertEquals(Special.RECENT, state.special)
-            state.showDrive(); ui.settle()
-            ui.next(); assertEquals(Special.FAVORITES, state.special)
-            assertEquals(3, state.items(c.drive.index.value, c.settings.current).size)
-            state.showDrive(); ui.settle()
             // The mouse wheel scrolls the list, also past its end, without changing the page.
             repeat(60) { ui.scene.sendPointerEvent(PointerEventType.Scroll, Offset(450f, 450f), scrollDelta = Offset(0f, 5f)); ui.settle(2) }
             ui.settle()
             assertEquals(null, state.special)
-            // No swiping away while selecting.
-            state.selection = setOf("s1"); ui.settle()
-            ui.next(); assertEquals(null, state.special)
         } finally { ui.scene.close() }
     }
 
@@ -164,3 +167,5 @@ class SwipePagesTest {
         c.transfers.cancelAll()
     }
 }
+
+private const val FAVORITES_Y = 255f

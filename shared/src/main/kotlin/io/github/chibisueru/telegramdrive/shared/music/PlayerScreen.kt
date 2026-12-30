@@ -21,8 +21,6 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -173,7 +171,8 @@ internal fun Volume(center: MusicCenter, s: NowPlaying, modifier: Modifier) {
 /** The cover, in the shape the Albums page has. */
 @Composable
 private fun Artwork(center: MusicCenter, s: NowPlaying, song: Song?, size: Dp, container: Color? = null) {
-    val cover = s.cover
+    // The folder's cover picture wins over the one in the file.
+    val cover = s.cover.takeIf { song?.folderCover == null }
     if (cover != null) Image(cover, null, Modifier.size(size).clip(AlbumShape).background(container ?: MaterialTheme.colorScheme.secondaryContainer), contentScale = ContentScale.Crop)
     else Cover(center, song, size, AlbumShape, container = container)
 }
@@ -184,12 +183,19 @@ internal fun Player(center: MusicCenter, s: NowPlaying, sheet: PlayerSheet, modi
     val song = s.currentId?.let { library.all[it] }
     val scope = rememberCoroutineScope()
     var showSheet by remember { mutableStateOf(false) }
-    Column(modifier.safeDrawingPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
+    val topBar: @Composable () -> Unit = {
         Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton({ scope.launch { sheet.close() } }, IconButtonDefaults.shapes()) { Icon(Icons.Filled.KeyboardArrowDown, "Close the player") }
-            Text("Now playing", style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center, maxLines = 1, modifier = Modifier.weight(1f))
+            Spacer(Modifier.weight(1f))
             IconButton({ showSheet = true }, IconButtonDefaults.shapes(), enabled = song != null) { Icon(Icons.Filled.MoreVert, "More") }
         }
+    }
+    BoxWithConstraints(modifier.safeDrawingPadding()) {
+    // A phone held sideways has no height to spare: the close and menu buttons sit in the corners
+    // over the page instead of taking a row of their own.
+    val sideways = maxWidth > maxHeight && maxHeight < 600.dp
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        if (!sideways) topBar()
         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
             val artwork: @Composable (Modifier) -> Unit = { m ->
                 // As big as the room left over allows; a bit smaller while paused.
@@ -206,8 +212,8 @@ internal fun Player(center: MusicCenter, s: NowPlaying, sheet: PlayerSheet, modi
                 horizontalArrangement = Arrangement.spacedBy(if (short) 32.dp else 48.dp, Alignment.CenterHorizontally),
             ) {
                 artwork(Modifier.weight(1f, fill = false).widthIn(max = 560.dp).fillMaxHeight())
-                // On a short screen the controls scroll rather than get cut off.
-                Column(Modifier.weight(1f, fill = false).widthIn(max = 560.dp).verticalScroll(rememberScrollState())) { PlayerControls(center, s, song) }
+                // On a short screen the controls pack tighter so they all fit without scrolling.
+                Column(Modifier.weight(1f, fill = false).widthIn(max = 560.dp)) { PlayerControls(center, s, song, compact = short) }
             } else Column(
                 Modifier.fillMaxHeight().widthIn(max = 560.dp).fillMaxWidth().padding(horizontal = 24.dp),
                 horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
@@ -229,25 +235,41 @@ internal fun Player(center: MusicCenter, s: NowPlaying, sheet: PlayerSheet, modi
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
+    if (sideways) topBar()
+    }
     if (showSheet && song != null) SongSheet(center, song, null) { showSheet = false }
 }
 
 @Composable
-private fun PlayerControls(center: MusicCenter, s: NowPlaying, song: Song?) {
+private fun PlayerControls(center: MusicCenter, s: NowPlaying, song: Song?, compact: Boolean = false) {
     val control = center.control
-    Row(Modifier.fillMaxWidth().padding(top = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().padding(top = if (compact) 0.dp else 16.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
-            Text(song?.title ?: s.title.ifBlank { "—" }, style = MaterialTheme.typography.headlineMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            // A long title scrolls along one line instead of wrapping.
+            Text(song?.title ?: s.title.ifBlank { "—" }, style = if (compact) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.headlineMedium,
+                maxLines = 1, modifier = Modifier.basicMarquee())
             val sub = listOfNotNull(song?.artist ?: s.artist, song?.album ?: s.album).joinToString(" · ")
             if (sub.isNotBlank()) Text(sub, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        if (s.volume != null) Heart(center, song)
+        // Compact, the like button moves up beside the title.
+        if (s.volume != null || compact) Heart(center, song)
     }
     s.error?.let { Text("Can't play this file: $it", color = MaterialTheme.colorScheme.error, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 8.dp)) }
-    WavySeek(s, Modifier.padding(top = 16.dp)) { control.seekTo(it) }
+    WavySeek(s, Modifier.padding(top = if (compact) 4.dp else 16.dp)) { control.seekTo(it) }
     if (s.volume != null) {
         Box(Modifier.fillMaxWidth().padding(top = 20.dp), contentAlignment = Alignment.Center) { Transport(center, s, small = false) }
         Row(Modifier.fillMaxWidth().padding(top = 16.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) { Volume(center, s, Modifier.width(220.dp)) }
+        return
+    }
+    // Compact: one row, shuffle and repeat either side of the big buttons.
+    if (compact) {
+        Row(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 4.dp).height(64.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Toggle(s.shuffle, true, Icons.Filled.Shuffle, if (s.shuffle) "Shuffle on" else "Shuffle off") { control.toggleShuffle() }
+            BigButton(1f, round = false, Icons.Filled.SkipPrevious, "Previous", strong = false) { control.previous() }
+            BigButton(1.5f, round = !s.playing, if (s.playing) Icons.Filled.Pause else Icons.Filled.PlayArrow, if (s.playing) "Pause" else "Play", strong = true, loading = s.buffering && !s.playing) { control.togglePlay() }
+            BigButton(1f, round = false, Icons.Filled.SkipNext, "Next", strong = false) { control.next() }
+            Toggle(s.repeat != RepeatMode.OFF, true, if (s.repeat == RepeatMode.ONE) Icons.Filled.RepeatOne else Icons.Filled.Repeat, "Repeat ${s.repeat.name.lowercase()}") { control.cycleRepeat() }
+        }
         return
     }
     // Each button makes room for the one being pressed.
@@ -292,7 +314,7 @@ private fun androidx.compose.foundation.layout.RowScope.BigButton(
     }
 }
 
-/** A wave while the song plays, a straight line while it doesn't; tap or drag to seek. */
+/** A low wave while the song plays, a straight line while it doesn't, with a gap where it's up to; tap or drag to seek. */
 @Composable
 private fun WavySeek(s: NowPlaying, modifier: Modifier, onSeek: (Long) -> Unit) {
     var dragging by remember { mutableStateOf(false) }
@@ -302,9 +324,8 @@ private fun WavySeek(s: NowPlaying, modifier: Modifier, onSeek: (Long) -> Unit) 
     val seek by rememberUpdatedState(onSeek)
     val value = if (dragging) dragged else fraction(s)
     fun go(f: Float) { if (now.durationMs > 0) seek((f * now.durationMs).toLong()) }
-    val thumb by animateDpAsState(if (dragging) 40.dp else 28.dp, spring(0.5f, 500f))
     Column(modifier.fillMaxWidth()) {
-        BoxWithConstraints(
+        Box(
             Modifier.fillMaxWidth().height(44.dp).onSizeChanged { width = it.width.coerceAtLeast(1) }
                 .semantics {
                     contentDescription = "Position"
@@ -320,11 +341,14 @@ private fun WavySeek(s: NowPlaying, modifier: Modifier, onSeek: (Long) -> Unit) 
                 },
             contentAlignment = Alignment.CenterStart,
         ) {
+            // A low wave, and a clear gap between the played part and the rest instead of a thumb.
+            // The played part only shows once it has some length, so it starts with a little: a round
+            // dot at 0:00 instead of nothing for the first seconds.
+            val lead = with(LocalDensity.current) { 3.dp.toPx() } / width
             LinearWavyProgressIndicator(
-                progress = { value }, modifier = Modifier.fillMaxWidth().height(16.dp), amplitude = { if (now.playing && !dragging) 1f else 0f },
-                stroke = wave(6.dp), trackStroke = wave(6.dp), wavelength = 36.dp,
+                progress = { if (lead < 1f) lead + value * (1f - lead) else value }, modifier = Modifier.fillMaxWidth().height(16.dp), amplitude = { if (now.playing && !dragging) 0.5f else 0f },
+                stroke = wave(6.dp), trackStroke = wave(6.dp), gapSize = 10.dp, wavelength = 36.dp,
             )
-            Box(Modifier.padding(start = (maxWidth - 6.dp) * value.coerceIn(0f, 1f)).size(6.dp, thumb.coerceAtLeast(0.dp)).background(MaterialTheme.colorScheme.primary, CircleShape))
         }
         Row(Modifier.fillMaxWidth()) {
             Text(clock(if (dragging) (dragged * s.durationMs).toLong() else s.positionMs), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)

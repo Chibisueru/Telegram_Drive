@@ -8,11 +8,14 @@ import io.github.chibisueru.telegramdrive.shared.music.PlayerSheet
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.SwapVert
 import androidx.compose.material3.Badge
-import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
@@ -40,7 +43,9 @@ private val androidMusicUi = MusicUi(
 
 @Composable
 fun MusicTab(state: LibraryState) {
-    CompositionLocalProvider(LocalMusicUi provides androidMusicUi) { LibraryScreen(LocalContext.current.container.musicCenter, state, Modifier.statusBarsPadding()) }
+    // Top and both sides: held sideways, the navigation buttons sit at the side and the page keeps clear of them.
+    CompositionLocalProvider(LocalMusicUi provides androidMusicUi) {
+        LibraryScreen(LocalContext.current.container.musicCenter, state, Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))) }
 }
 
 @Composable
@@ -58,12 +63,15 @@ fun TransfersButton(onClick: () -> Unit) {
     val c = LocalContext.current.container
     val list by remember { c.transfers.dao.all() }.collectAsStateWithLifecycle(emptyList())
     val active = list.filter { it.active }
-    IconButton(onClick = onClick) {
-        BadgedBox(badge = { if (active.isNotEmpty()) Badge { Text("${active.size}") } }) {
+    // The count sits outside the button, in the corner of its touch area: the button clips what it
+    // holds to its circle, which cut the count off, and the count goes on top of the ring.
+    Box {
+        IconButton(onClick = onClick) {
             Box(contentAlignment = Alignment.Center) {
                 if (active.isNotEmpty()) CircularWavyProgressIndicator(progress = { active.map { it.progress }.average().toFloat() }, modifier = Modifier.size(38.dp))
                 Icon(Icons.Outlined.SwapVert, "Transfers", Modifier.size(if (active.isNotEmpty()) 18.dp else 24.dp))
             }
         }
+        if (active.isNotEmpty()) Badge(Modifier.align(Alignment.TopEnd)) { Text("${active.size}") }
     }
 }

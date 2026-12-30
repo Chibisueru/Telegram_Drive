@@ -7,7 +7,7 @@ pluginManagement {
 }
 
 plugins {
-    // Downloads a vanilla JDK for packaging the desktop app (distro JDKs often can't run jlink).
+    // Downloads the JDK the desktop app is packaged with (distro JDKs often can't run jlink).
     id("org.gradle.toolchains.foojay-resolver-convention") version "1.0.0"
 }
 

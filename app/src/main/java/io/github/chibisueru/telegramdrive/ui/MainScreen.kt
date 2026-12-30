@@ -2,6 +2,12 @@
 
 package io.github.chibisueru.telegramdrive.ui
 
+import androidx.compose.material.icons.automirrored.filled.StickyNote2
+import androidx.compose.material.icons.automirrored.outlined.StickyNote2
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.getValue
 import io.github.chibisueru.telegramdrive.shared.music.bottomSpace
 import io.github.chibisueru.telegramdrive.shared.music.dockOnSide
 import io.github.chibisueru.telegramdrive.shared.music.sideSpace
@@ -59,6 +65,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 enum class Tab(val label: String, val selectedIcon: ImageVector, val icon: ImageVector) {
     FILES("Drive", Icons.Filled.Cloud, Icons.Outlined.Cloud),
     MUSIC("Music", Icons.Filled.LibraryMusic, Icons.Outlined.LibraryMusic),
+    NOTES("Notes", Icons.AutoMirrored.Filled.StickyNote2, Icons.AutoMirrored.Outlined.StickyNote2),
     /** Opened from the Drive tab. */
     TRANSFERS("Transfers", Icons.Filled.Download, Icons.Outlined.Download),
     SETTINGS("Settings", Icons.Filled.Settings, Icons.Outlined.Settings),
@@ -127,8 +134,10 @@ fun MainScreen(
             when (current) {
                 Tab.FILES -> BrowserScreen(onOpenFile = onOpenFile, onTransfers = { tab = Tab.TRANSFERS })
                 Tab.MUSIC -> io.github.chibisueru.telegramdrive.ui.music.MusicTab(library)
+                Tab.NOTES -> io.github.chibisueru.telegramdrive.ui.notes.NotesTab(holder.notes)
                 Tab.TRANSFERS -> TransfersScreen(onBack = { tab = Tab.FILES })
-                Tab.SETTINGS -> SettingsScreen(holder.settings, onSignedOut = onSignedOut)
+                Tab.SETTINGS -> SettingsScreen(holder.settings, onSignedOut = onSignedOut,
+                    onDuplicates = { library.pages = emptyList(); library.open(io.github.chibisueru.telegramdrive.shared.music.LibraryPage.DuplicatesPage); tab = Tab.MUSIC })
             }
         }
         PlayerStack(c.musicCenter, player, side = side) { topCorner, modifier ->
@@ -136,6 +145,15 @@ fun MainScreen(
                 val on = tab == t || (t == Tab.FILES && tab == Tab.TRANSFERS)
                 DockItem(t.label, if (on) t.selectedIcon else t.icon, on) { tab = t }
             }, topCorner, modifier, vertical = side)
+        }
+        // A Markdown file from the drive, open for writing: over everything, the dock too.
+        val editing by c.editingNote.collectAsStateWithLifecycle()
+        editing?.let { note ->
+            fun close() { c.editingNote.value = null; c.scope.launch { note.close(); c.indexSync.requestSync() } }
+            androidx.activity.compose.BackHandler { close() }
+            androidx.compose.foundation.layout.Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface).windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom))) {
+                io.github.chibisueru.telegramdrive.shared.notes.DriveNoteScreen(note, wide = false, onClose = ::close)
+            }
         }
     }
     }
@@ -147,6 +165,7 @@ fun MainScreen(
 class LibraryHolder : androidx.lifecycle.ViewModel() {
     val state = io.github.chibisueru.telegramdrive.shared.music.LibraryState()
     val settings = io.github.chibisueru.telegramdrive.shared.ui.SettingsState()
+    val notes = io.github.chibisueru.telegramdrive.shared.notes.NotesState()
 }
 
 private fun mutableStateOfTab(initial: Tab) = androidx.compose.runtime.mutableStateOf(initial)

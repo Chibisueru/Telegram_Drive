@@ -58,6 +58,7 @@ import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
@@ -65,7 +66,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
-import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.onPointerEvent
@@ -99,22 +100,31 @@ private sealed interface Load {
 }
 
 /**
- * Full-window viewer (←/→ steps through the folder). Images, videos, music, PDFs and text play
+ * Full-window viewer (←/→ steps through the folder; in a video they seek instead). Images, videos, music, PDFs and text play
  * or open right here; only other file types fall back to the system's default app.
  */
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
-fun Viewer(c: AppContainer, start: DriveFile, siblings: List<DriveFile>, onDownload: (DriveFile) -> Unit, onClose: () -> Unit) {
+fun Viewer(
+    c: AppContainer, start: DriveFile, siblings: List<DriveFile>, onDownload: (DriveFile) -> Unit, onClose: () -> Unit,
+    /** Where a video is read from; tests pass a local file. */
+    videoSource: (DriveFile) -> String = { c.stream.urlFor(it) },
+) {
     var index by remember { mutableIntStateOf(siblings.indexOfFirst { it.id == start.id }.coerceAtLeast(0)) }
     val list = siblings.ifEmpty { listOf(start) }
     val file = list[index.coerceIn(0, list.lastIndex)]
     val focus = remember { FocusRequester() }
-    LaunchedEffect(Unit) { focus.requestFocus() }
+    // Keys go to whatever has focus. A clicked control that goes away (the video's controls hide
+    // after a moment, the title bar in fullscreen) takes the focus with it, so the viewer takes it back.
+    var lostFocus by remember { mutableIntStateOf(0) }
+    LaunchedEffect(lostFocus) { focus.requestFocus() }
     LaunchedEffect(file.id) { c.drive.markOpened(file.id) }
     fun step(d: Int) { index = (index + d).coerceIn(0, list.lastIndex) }
-    /** Space plays/pauses the video or music on screen. */
-    var toggleMedia by remember { mutableStateOf<(() -> Unit)?>(null) }
-    LaunchedEffect(file.id) { toggleMedia = null }
+    /** Keys for the video or music on screen (Space plays/pauses); true when it used the key. */
+    // Kept with the file it belongs to: a player registers as it starts, so clearing it on a
+    // file change could come after the new player's registration and undo it.
+    var mediaKeys by remember { mutableStateOf<Pair<String, (Key) -> Boolean>?>(null) }
+    val keysHere = mediaKeys?.takeIf { it.first == file.id }?.second
     val fullscreen = LocalFullscreen.current
     val kind = kindOf(file.mimeType, file.name)
     // When the music player moves on to another song by itself, the viewer moves on with it
@@ -129,11 +139,11 @@ fun Viewer(c: AppContainer, start: DriveFile, siblings: List<DriveFile>, onDownl
 
     Surface(
         color = Color(0xF0101114),
-        modifier = Modifier.fillMaxSize().focusRequester(focus).focusable().onKeyEvent { e ->
-            if (e.type != KeyEventType.KeyDown) return@onKeyEvent false
+        modifier = Modifier.fillMaxSize().onFocusChanged { if (!it.hasFocus) lostFocus++ }.focusRequester(focus).focusable().onPreviewKeyEvent { e ->
+            if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+            if (e.key != Key.Escape && keysHere?.invoke(e.key) == true) return@onPreviewKeyEvent true
             when (e.key) {
                 Key.Escape -> { if (fullscreen.isFullscreen()) fullscreen.set(false) else onClose(); true }
-                Key.Spacebar -> { toggleMedia?.invoke(); toggleMedia != null }
                 Key.DirectionLeft -> { step(-1); true }
                 Key.DirectionRight -> { step(1); true }
                 else -> false
@@ -156,8 +166,10 @@ fun Viewer(c: AppContainer, start: DriveFile, siblings: List<DriveFile>, onDownl
                 when {
                     kind == FileKind.IMAGE && canPreviewImage(file.name) -> ImageView(c, file)
                     kind == FileKind.VIDEO -> key(file.id) { VideoPlayerView(c, file, list.filter { isSubtitleFile(it.name) },
-                        fontFiles = list.filter { MediaEngine.isFontFile(it.name) }, onToggleReady = { toggleMedia = it }) }
-                    kind == FileKind.AUDIO -> MusicPlayerView(c, file, list.filter { kindOf(it.mimeType, it.name) == FileKind.AUDIO }) { toggleMedia = it }
+                        fontFiles = list.filter { MediaEngine.isFontFile(it.name) }, source = { videoSource(file) }, onKeysReady = { mediaKeys = file.id to it }) }
+                    kind == FileKind.AUDIO -> MusicPlayerView(c, file, list.filter { kindOf(it.mimeType, it.name) == FileKind.AUDIO }) { toggle ->
+                        mediaKeys = file.id to { k -> if (k == Key.Spacebar) { toggle(); true } else false }
+                    }
                     kind == FileKind.PDF -> PdfFileView(c, file)
                     kind == FileKind.TEXT && file.size < 5_000_000 -> TextView(c, file)
                     else -> ExternalView(c, file, kind)

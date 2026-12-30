@@ -59,7 +59,7 @@ class AppContainer(val context: Context) {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     val settings = SettingsStore(context)
     val db: AppDatabase = Room.databaseBuilder(context, AppDatabase::class.java, "drive.db")
-        .addMigrations(AppDatabase.MIGRATION_2_3, AppDatabase.MIGRATION_3_4)
+        .addMigrations(AppDatabase.MIGRATION_2_3, AppDatabase.MIGRATION_3_4, AppDatabase.MIGRATION_4_5)
         .fallbackToDestructiveMigration(dropAllTables = true) // only for very old builds; the index is restored from Telegram
         .build()
     val dao = db.dao()
@@ -72,9 +72,33 @@ class AppContainer(val context: Context) {
     val transfers = TransferManager(context, scope, db.transfers(), transferRunner)
     val transferQueue = TransferQueue(scope, transfers, transferRunner, settings, network, TransferNotifications(context))
     val repository = DriveRepository(context, dao, files, settings, indexSync, transfers)
+    /** Gets drive items ready for other apps (the share sheet). */
+    val sharing = io.github.chibisueru.telegramdrive.transfer.Sharing(context, dao, files, transferRunner)
     val appLock = AppLock(scope, settings)
+    /** Signed in, with a drive channel: the drive can be read and written. */
+    val online: Boolean get() = currentChatId != 0L && telegram.step.value is io.github.chibisueru.telegramdrive.telegram.LoginStep.Ready
+    /** Markdown files in the drive, for the editor. */
+    val texts = io.github.chibisueru.telegramdrive.telegram.DriveTexts(context.cacheDir, repository, indexSync, files, settings)
+    /** Sends drive files to other Telegram chats. */
+    val send = io.github.chibisueru.telegramdrive.telegram.DriveSend(telegram, dao, settings)
+    private val notesApi = io.github.chibisueru.telegramdrive.telegram.DriveNotesApi(repository, indexSync, dao, texts)
+    /** This phone's name, put after a kept copy of a note ("Plan (from Pixel)"). */
+    val deviceName: String = runCatching { android.provider.Settings.Global.getString(context.contentResolver, "device_name") }.getOrNull()?.ifBlank { null }
+        ?: android.os.Build.MODEL
+    /** Notes (files in the drive's Notes folder), kept here too so they work offline. */
+    val notes = io.github.chibisueru.telegramdrive.shared.notes.NotesStore(
+        scope, java.io.File(context.filesDir, "notes.json"),
+        api = { if (online) notesApi else null }, device = deviceName,
+    )
+    /** A Markdown file from the drive, open for writing (over everything). */
+    val editingNote = kotlinx.coroutines.flow.MutableStateFlow<io.github.chibisueru.telegramdrive.shared.notes.DriveNote?>(null)
+    fun driveNote(path: String) = io.github.chibisueru.telegramdrive.shared.notes.DriveNote(scope, { texts }, path, deviceName)
     /** The built-in music player (playback runs in MusicService). */
-    val music by lazy { io.github.chibisueru.telegramdrive.player.Music(context) { musicStore.data.value.tags[it] } }
+    val music by lazy {
+        io.github.chibisueru.telegramdrive.player.Music(context, { musicStore.data.value.tags[it] }) { id ->
+            musicCenter.coverFile(id)?.let { android.net.Uri.fromFile(it) }
+        }
+    }
     /** The music library; scans songs from when the app is first on screen. */
     val musicCenter by lazy {
         io.github.chibisueru.telegramdrive.shared.music.MusicCenter(scope, io.github.chibisueru.telegramdrive.player.AndroidMusic(this)).apply { start() }
@@ -90,6 +114,7 @@ class AppContainer(val context: Context) {
         // TgFiles looks drive files up through their message in the drive channel.
         scope.launch { settings.flow.collect { s -> currentChatId = s.chatId } }
         files.chatId = { currentChatId }
+        scope.launch { notes.load() }
         scope.launch {
             val s = settings.current()
             if (s.isConfigured) {

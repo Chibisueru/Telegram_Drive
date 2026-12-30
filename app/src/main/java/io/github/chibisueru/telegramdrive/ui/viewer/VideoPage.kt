@@ -48,7 +48,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.LifecycleResumeEffect
@@ -125,12 +124,10 @@ fun VideoPage(
         onDispose { player.removeListener(listener) }
     }
     // Keep the screen on while the video plays (or is buffering to keep playing); paused, it may sleep.
-    val view = LocalView.current
+    // Set on this page's own video view, not the window's shared one: swiping between videos used
+    // to let the page going away switch it off after the new one had switched it on. Android keeps
+    // the screen on while any view on screen asks.
     val keepOn = playing || (buffering && player.playWhenReady)
-    DisposableEffect(view, keepOn) {
-        view.keepScreenOn = keepOn
-        onDispose { view.keepScreenOn = false }
-    }
     LaunchedEffect(player) {
         while (true) {
             position = player.currentPosition.coerceAtLeast(0)
@@ -168,10 +165,11 @@ fun VideoPage(
             },
             update = {
                 it.player = player
+                it.keepScreenOn = keepOn
                 // Keep subtitles above the controls while they show.
                 it.subtitleView?.setBottomPaddingFraction(if (controls) 0.2f else SubtitleView.DEFAULT_BOTTOM_PADDING_FRACTION)
             },
-            onRelease = { it.player = null },
+            onRelease = { it.keepScreenOn = false; it.player = null },
             modifier = Modifier.fillMaxSize(),
         )
         if (buffering) CircularProgressIndicator(Modifier.align(Alignment.Center), color = MaterialTheme.colorScheme.primary)

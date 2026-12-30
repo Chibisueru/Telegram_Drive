@@ -37,7 +37,7 @@ internal fun musicScreenshots(out: File) {
     center.library.let { l -> while (!l.value.loaded) Thread.sleep(10) }
 
     fun shot(name: String, w: Int, h: Int, theme: Int, clicks: List<Offset> = emptyList(), content: @Composable () -> Unit) {
-        val scene = ImageComposeScene(w, h, Density(if (w < 900) 2f else 1.25f)) {
+        val scene = ImageComposeScene(w, h, Density(if (w < 900 || name.startsWith("side")) 2f else 1.25f)) {
             TgDriveTheme(theme) { CompositionLocalProvider(LocalMusicUi provides desktopMusicUi) { Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) { content() } } }
         }
         var t = 0L
@@ -84,6 +84,8 @@ internal fun musicScreenshots(out: File) {
     }
     for (pct in listOf(0, 50, 100)) shot("side-$pct", 1784, 824, 2) { Sideways(pct / 100f) }
     shot("side-albums", 1784, 824, 1) { Sideways(0f, LibraryTab.ALBUMS) }
+    // The same phone less its status and navigation bars, which the screenshots have none of.
+    shot("side-full-bars", 1784, 736, 2) { Sideways(1f) }
     shot("stack-light", 800, 1600, 1) { Phone(0f) }
     // Covers of different colors.
     val green = FakePlatform(tracks, dirs, MusicData(listOf("m"), emptyList(), tags))

@@ -39,3 +39,6 @@ data class FileEntity(
     /** When the file was last opened on this phone, for "Recent". Not synced. */
     val lastOpenedAt: Long? = null,
 )
+
+/** Shared with other people: a Nextcloud idea, never so on Telegram (the drive is a private channel). */
+val FolderEntity.shared: Boolean get() = false
