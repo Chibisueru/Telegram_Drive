@@ -13,7 +13,6 @@ import io.github.chibisueru.telegramdrive.desktop.ui.Viewer
 import org.junit.Assume.assumeTrue
 import org.junit.Test
 import java.io.File
-import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
@@ -24,7 +23,7 @@ import kotlin.test.assertTrue
 class VideoKeysTest {
     @Test fun keysWorkAfterClickingTheControls() = onUiThread {
         assumeTrue("needs a throwaway profile (set by build.gradle.kts)", System.getProperty("tgdrive.home") != null)
-        val video = File("build/media-samples/video.mp4")
+        val video = File("build/media-samples/long.mp4")
         assumeTrue("samples not generated", video.exists())
         AppDirs.ensure()
         val c = AppContainer()
@@ -41,29 +40,36 @@ class VideoKeysTest {
                 for (type in listOf(PointerEventType.Move, PointerEventType.Press, PointerEventType.Release)) { scene.sendPointerEvent(type, Offset(x, y)); settle(3) }
             }
             fun playing() = c.video?.state?.value?.playing == true
-            fun volumeAfter(k: Key): Float { press(k); settle(40); return c.settings.current.videoVolume }
+            // The player reacts on its own thread: keep rendering until it has (slow CI machines need a while).
+            fun eventually(message: String, ok: () -> Boolean) {
+                val until = System.currentTimeMillis() + 3_000
+                while (!ok() && System.currentTimeMillis() < until) settle(1)
+                assertTrue(ok(), message)
+            }
+            fun volumeAfter(k: Key, expected: Float) { press(k); eventually("volume $expected") { kotlin.math.abs(c.settings.current.videoVolume - expected) < 0.001f } }
 
             settle(60)
-            assertTrue(playing(), "the video plays")
-            assertEquals(0.45f, volumeAfter(Key.DirectionDown), 0.001f)
+            eventually("the video plays") { playing() }
+            volumeAfter(Key.DirectionDown, 0.45f)
 
             // The play button, at the left end of the controls: pause, then play again.
-            click(36f, 670f); assertTrue(!playing(), "the button pauses")
-            click(36f, 670f); assertTrue(playing(), "the button plays")
-            assertEquals(0.4f, volumeAfter(Key.DirectionDown), 0.001f)
+            click(36f, 670f); eventually("the button pauses") { !playing() }
+            click(36f, 670f); eventually("the button plays") { playing() }
+            volumeAfter(Key.DirectionDown, 0.4f)
 
-            // ← goes back 5 s (the sample is 6 s long, so to the start).
+            // → goes ahead 5 s, ← back again.
+            press(Key.DirectionRight)
+            eventually("→ seeks ahead") { c.video!!.state.value.positionMs >= 5_000 }
             val before = c.video!!.state.value.positionMs
-            press(Key.DirectionLeft); settle(10)
-            assertTrue(c.video!!.state.value.positionMs < before, "← seeks back")
+            press(Key.DirectionLeft)
+            eventually("← seeks back") { c.video!!.state.value.positionMs < before }
             // Still, the controls hide after 2.5 s; the keys go on working.
             val until = System.currentTimeMillis() + 3_200
             while (System.currentTimeMillis() < until) settle(1)
             assertTrue(playing(), "still playing, so the controls are hidden")
-            assertEquals(0.45f, volumeAfter(Key.DirectionUp), 0.001f)
-            press(Key.DirectionLeft) // back to the start, so the short sample doesn't end in between
-            press(Key.Spacebar); assertTrue(!playing(), "Space pauses")
-            press(Key.Spacebar); assertTrue(playing(), "Space plays")
+            volumeAfter(Key.DirectionUp, 0.45f)
+            press(Key.Spacebar); eventually("Space pauses") { !playing() }
+            press(Key.Spacebar); eventually("Space plays") { playing() }
         } finally {
             scene.close()
         }

@@ -20,6 +20,8 @@ video=(-f lavfi -i "testsrc2=size=640x360:rate=30:duration=6" -f lavfi -i "sine=
 ffmpeg "${q[@]}" "${video[@]}" -c:v libx264 -pix_fmt yuv420p -c:a aac -shortest video.mp4
 ffmpeg "${q[@]}" "${video[@]}" -c:v libvpx-vp9 -b:v 500k -c:a libopus -shortest video.webm
 ffmpeg "${q[@]}" -i video.mp4 -c copy video.mkv
+# A minute long, for the player-key test: it mustn't end while a slow machine runs it.
+ffmpeg "${q[@]}" -f lavfi -i "testsrc2=size=320x180:rate=15:duration=60" -f lavfi -i "sine=frequency=330:duration=60" -c:v libx264 -preset ultrafast -pix_fmt yuv420p -c:a aac -shortest long.mp4
 # Two audio tracks and a default subtitle track; the same subtitles as a separate file.
 printf '1\n00:00:00,500 --> 00:00:03,000\nHello <i>first</i> line\n\n2\n00:00:03,500 --> 00:00:09,000\nSecond line\n' > subs.srt
 ffmpeg "${q[@]}" "${video[@]}" -f lavfi -i "sine=frequency=880:duration=6" -i subs.srt -map 0:v -map 1:a -map 2:a -map 3:s \
