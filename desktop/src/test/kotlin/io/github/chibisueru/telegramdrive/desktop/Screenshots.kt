@@ -42,7 +42,7 @@ fun main(args: Array<String>) {
     fun shot(name: String, theme: Int, setup: () -> Unit = {}) {
         setup()
         val scene = ImageComposeScene(1280, 800, Density(1.25f)) {
-            TgDriveTheme(theme) { Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) { App(c, browser) } }
+            TgDriveTheme(theme) { io.github.chibisueru.telegramdrive.shared.ui.AppSurface { App(c, browser) } }
         }
         var t = 0L
         repeat(30) { scene.render(t); t += 50_000_000L; Thread.sleep(20) }

@@ -1,5 +1,6 @@
 package io.github.chibisueru.telegramdrive.desktop.ui
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -18,7 +19,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
-import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -43,6 +43,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.graphics.toComposeImageBitmap
 import androidx.compose.ui.unit.dp
 import io.github.chibisueru.telegramdrive.desktop.AppContainer
 import io.github.chibisueru.telegramdrive.desktop.data.openUrl
@@ -108,12 +109,13 @@ fun SetupScreen(c: AppContainer, onConnected: () -> Unit) {
         if (step is LoginStep.Ready) provision()
     }
 
-    Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface), contentAlignment = Alignment.Center) {
+    Box(Modifier.fillMaxSize().background(io.github.chibisueru.telegramdrive.shared.ui.pageColor()), contentAlignment = Alignment.Center) {
         Column(
             Modifier.widthIn(max = 520.dp).fillMaxWidth().verticalScroll(rememberScrollState()).padding(32.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            Icon(Icons.Filled.Cloud, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(56.dp))
+            // The app's cube, as in the taskbar and on flutterhex.com.
+            appIcon?.let { Image(it, null, Modifier.size(88.dp)) }
             Text("Welcome to Telegram Drive", style = MaterialTheme.typography.headlineMedium)
             Text(
                 "Your files are stored in a private Telegram channel that only you can see. " +
@@ -138,7 +140,7 @@ fun SetupScreen(c: AppContainer, onConnected: () -> Unit) {
                     }
                 }
                 step is LoginStep.Credentials -> {
-                    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh)) {
+                    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh.let { if (io.github.chibisueru.telegramdrive.shared.ui.LocalHexBackdrop.current) it.copy(alpha = 0.72f) else it })) {
                         Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             Text("Get your API ID and hash", style = MaterialTheme.typography.titleMedium)
                             StepLine(1, "Open my.telegram.org and log in with your phone number.")
@@ -213,3 +215,9 @@ private fun StepLine(n: Int, text: String) {
 
 @Composable
 fun ErrorText(text: String) = Text(text, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
+
+private val appIcon: androidx.compose.ui.graphics.painter.Painter? by lazy {
+    AppContainer::class.java.getResourceAsStream("/icon.png")?.use { it.readBytes() }?.let {
+        androidx.compose.ui.graphics.painter.BitmapPainter(org.jetbrains.skia.Image.makeFromEncoded(it).toComposeImageBitmap())
+    }
+}
