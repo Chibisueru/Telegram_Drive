@@ -131,6 +131,8 @@ tasks.test {
     // Never the user's own session and settings.
     systemProperty("tgdrive.home", layout.buildDirectory.dir("test-home").get().asFile.absolutePath)
     systemProperty("compose.application.resources.dir", nativeDir)
+    // Names each test as it starts, so a crash of the whole test process shows which one it was.
+    testLogging { events("started", "failed"); exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL }
 }
 
 // Headless screenshots of the main screens (for checking the UI without a display).

@@ -34,6 +34,11 @@ class FileManagerTest {
     @org.junit.Before
     fun freshDrive() = c.drive.clearLocal()
 
+    // The test account is saved in the shared test profile: clear it, or the tests after this one
+    // would start Telegram with it (and TDLib can abort the whole test process).
+    @org.junit.After
+    fun noAccount() = c.settings.update { it.copy(apiId = 0, apiHash = "", chatId = 0) }
+
     @Test
     fun backAndForward() {
         val state = BrowserState(c)
