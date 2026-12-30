@@ -32,7 +32,7 @@ jobs:
         run: |
           sudo apt-get update && sudo apt-get install -y libfontconfig-dev pkg-config
           python3 -m venv /tmp/venv
-          /tmp/venv/bin/pip install ziglang==0.17.1 meson ninja
+          /tmp/venv/bin/pip install ziglang==0.17.1 meson==1.12.1 ninja
           PATH="/tmp/venv/bin:$PATH" packaging/libass/build.sh
       - name: Make a test video
         run: |
